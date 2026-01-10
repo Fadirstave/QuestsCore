@@ -36,7 +36,6 @@ namespace Oxide.Plugins
             public string ChainKey;
             public string CompletionMessage;
             public Action<BasePlayer> CompletionAction;
-            public bool HasInventoryTrackedRequirements;
             public bool Completed;
             public bool RewardPending;
         }
@@ -141,6 +140,7 @@ namespace Oxide.Plugins
         private const string MissingDescriptionFallback = "Description coming soon.";
         private const int StarterQuestFinalId = 23;
         private const string StarterChainKey = "starter";
+        private const int HempClothPerHemp = 10;
         // =========================
         // LIFECYCLE
         // =========================
@@ -422,7 +422,7 @@ namespace Oxide.Plugins
             {
                 Id = 12,
                 Title = "Quest XII — Low Grade Fuel",
-                Description = "Render fuel from beast and cloth to feed the flame.",
+                Description = "Refine low grade fuel at a furnace or refinery.",
                 Requirements = new Dictionary<string, int>
                 {
                     ["lowgradefuel"] = 100
@@ -436,9 +436,10 @@ namespace Oxide.Plugins
             {
                 Id = 13,
                 Title = "Quest XIII — Furnace",
-                Description = "Shape stone into a furnace for smelting ore.",
+                Description = "Craft a furnace and place it to begin smelting.",
                 Requirements = new Dictionary<string, int>
                 {
+                    ["furnace.crafted"] = 1,
                     ["furnace.placed"] = 1
                 },
                 Rewards = new List<QuestReward>
@@ -464,7 +465,7 @@ namespace Oxide.Plugins
             {
                 Id = 15,
                 Title = "Quest XV — Smelting",
-                Description = "Smelt ore into metal fragments.",
+                Description = "Pull metal fragments from a furnace output.",
                 Requirements = new Dictionary<string, int>
                 {
                     ["metal.fragments"] = 500
@@ -505,11 +506,12 @@ namespace Oxide.Plugins
             quests[18] = new QuestDefinition
             {
                 Id = 18,
-                Title = "Quest XVIII — Road Looting",
-                Description = "Break barrels on the road and claim their spoils.",
+                Title = "Quest XVIII — Spoils of the road I",
+                Description = "Craft a machete and break roadside barrels.",
                 Requirements = new Dictionary<string, int>
                 {
-                    ["road.barrel"] = 6
+                    ["machete"] = 1,
+                    ["road.barrel"] = 3
                 },
                 Rewards = new List<QuestReward>
                 {
@@ -519,11 +521,11 @@ namespace Oxide.Plugins
             quests[19] = new QuestDefinition
             {
                 Id = 19,
-                Title = "Quest XIX — Scrap Run",
-                Description = "Gather scrap from the road and prepare for research.",
+                Title = "Quest XIX — Spoils of the road II",
+                Description = "Loot some roadside Crates",
                 Requirements = new Dictionary<string, int>
                 {
-                    ["scrap"] = 50
+                    ["road.crate"] = 3
                 },
                 Rewards = new List<QuestReward>
                 {
@@ -593,8 +595,6 @@ namespace Oxide.Plugins
                 {
                     quest.ChainKey = StarterChainKey;
                 }
-                quest.HasInventoryTrackedRequirements = quest.Requirements.Keys
-                    .Any(key => InventoryTrackedRequirementKeys.Contains(NormalizeRequirementKey(key)));
             }
         }
         [HookMethod("API_RegisterQuestExpansion")]
@@ -664,10 +664,46 @@ namespace Oxide.Plugins
             if (player == null) return;
             if (!TryGetActiveQuest(player, out var progress, out var quest))
                 return;
-            var normalizedKey = NormalizeRequirementKey(item.info.shortname);
-            HandleQuestItemAcquired(player, progress, quest, item.info.shortname, item.amount, normalizedKey);
-            if (quest.HasInventoryTrackedRequirements && InventoryTrackedRequirementKeys.Contains(normalizedKey))
-                UpdateInventoryTrackedProgress(player, progress, quest);
+            var shortName = item.info.shortname;
+            if (IsHempDispenser(entity, dispenser))
+            {
+                if (shortName.Equals("hemp", StringComparison.OrdinalIgnoreCase))
+                {
+                    HandleQuestItemAcquired(player, progress, quest, "cloth", item.amount * HempClothPerHemp, "cloth");
+                    return;
+                }
+                if (shortName.Equals("cloth", StringComparison.OrdinalIgnoreCase))
+                {
+                    HandleQuestItemAcquired(player, progress, quest, "cloth", item.amount, "cloth");
+                    return;
+                }
+            }
+            var normalizedKey = NormalizeRequirementKey(shortName);
+            if (normalizedKey.Equals("cloth", StringComparison.OrdinalIgnoreCase) && !IsHempDispenser(entity, dispenser))
+                return;
+            HandleQuestItemAcquired(player, progress, quest, shortName, item.amount, normalizedKey);
+        }
+        private void OnCollectiblePickup(Item item, BasePlayer player, CollectibleEntity entity)
+        {
+            HandleHempCollectiblePickup(item, player, entity);
+        }
+        private void OnCollectiblePickup(Item item, BasePlayer player)
+        {
+            HandleHempCollectiblePickup(item, player, null);
+        }
+        private void OnCollectiblePickup(CollectibleEntity entity, BasePlayer player)
+        {
+            if (entity == null || player == null)
+                return;
+            var itemAmount = entity.itemList != null && entity.itemList.Count() > 0
+                ? entity.itemList.FirstOrDefault()
+                : null;
+            if (itemAmount?.itemDef == null)
+                return;
+            var amount = Mathf.RoundToInt(itemAmount.amount);
+            if (amount <= 0)
+                return;
+            HandleHempCollectiblePickup(itemAmount.itemDef.shortname, amount, player, entity);
         }
         private void OnItemCraft(ItemCraftTask task, BasePlayer crafter, Item item)
         {
@@ -678,13 +714,15 @@ namespace Oxide.Plugins
         {
             var player = GetCraftingPlayer(task, item);
             if (player == null) return;
-            var overrideKey = item.info.shortname == "box.wooden" ? "box.wooden.crafted" : null;
             var normalizedKey = NormalizeRequirementKey(item.info.shortname);
+            string overrideKey = null;
+            if (normalizedKey.Equals("box.wooden", StringComparison.OrdinalIgnoreCase))
+                overrideKey = "box.wooden.crafted";
+            else if (normalizedKey.Equals("furnace", StringComparison.OrdinalIgnoreCase))
+                overrideKey = "furnace.crafted";
             if (!TryGetActiveQuest(player, out var progress, out var quest))
                 return;
             HandleQuestItemAcquired(player, progress, quest, item.info.shortname, item.amount, overrideKey ?? normalizedKey);
-            if (quest.HasInventoryTrackedRequirements && InventoryTrackedRequirementKeys.Contains(normalizedKey))
-                UpdateInventoryTrackedProgress(player, progress, quest);
             if (!TaskHasMoreCrafts(task))
                 craftTaskOwners.Remove(task);
         }
@@ -693,56 +731,93 @@ namespace Oxide.Plugins
             if (task == null) return;
             craftTaskOwners.Remove(task);
         }
+        private void OnItemRemovedFromContainer(ItemContainer container, Item item)
+        {
+            if (container == null || item?.info == null)
+                return;
+            var player = item.GetOwnerPlayer()
+                         ?? container.GetOwnerPlayer()
+                         ?? container.playerOwner
+                         ?? container.entityOwner?.ToPlayer();
+            if (player == null)
+                return;
+            var shortName = item.info.shortname;
+            if (TryGetOvenOwner(container, out var oven))
+            {
+                if (shortName.Equals("metal.fragments", StringComparison.OrdinalIgnoreCase) && IsFurnaceOven(oven))
+                {
+                    HandleQuestItemAcquired(player, "metal.fragments", item.amount, "metal.fragments");
+                    return;
+                }
+                if (shortName.Equals("lowgradefuel", StringComparison.OrdinalIgnoreCase) && IsFuelOven(oven))
+                {
+                    HandleQuestItemAcquired(player, "lowgradefuel", item.amount, "lowgradefuel");
+                    return;
+                }
+            }
+            if (shortName.Equals("scrap", StringComparison.OrdinalIgnoreCase) && TryGetLootContainer(container, out var lootContainer))
+            {
+                if (IsRoadLootContainer(lootContainer))
+                {
+                    HandleQuestItemAcquired(player, "scrap", item.amount, "scrap");
+                }
+            }
+        }
         private void OnItemAddedToContainer(ItemContainer container, Item item)
         {
-            var player = container?.GetOwnerPlayer() ?? container?.entityOwner?.ToPlayer();
-            if (player == null) return;
-            if (item?.info?.shortname == null) return;
-            var normalizedKey = NormalizeRequirementKey(item.info.shortname);
-            if (TryGetActiveQuest(player, out var progress, out var quest))
-            {
-                if (quest.HasInventoryTrackedRequirements)
-                    UpdateInventoryTrackedProgress(player, progress, quest);
-                if (ShouldIgnoreContainerGainForGatherQuest(quest, normalizedKey))
-                    return;
-                if (InventoryTrackedRequirementKeys.Contains(normalizedKey))
-                    return;
-                var requirementOverride = normalizedKey;
-                if (quest.Requirements.ContainsKey("fish.any") && IsFishRequirement(normalizedKey))
-                {
-                    requirementOverride = "fish.any";
-                }
-                HandleQuestItemAcquired(player, progress, quest, item.info.shortname, item.amount, requirementOverride);
-            }
+            if (container == null || item?.info == null)
+                return;
+            var player = container.GetOwnerPlayer()
+                         ?? container.playerOwner
+                         ?? container.entityOwner?.ToPlayer();
+            if (player == null)
+                return;
+            if (!TryGetActiveQuest(player, out var progress, out var quest))
+                return;
+            if (!QuestUsesInventoryTracking(quest))
+                return;
+            var requirementKey = NormalizeRequirementKey(item.info.shortname);
+            if (requirementKey.Equals("cloth", StringComparison.OrdinalIgnoreCase))
+                return;
+            if (!InventoryTrackedRequirementKeys.Contains(requirementKey))
+                return;
+            UpdateInventoryTrackedProgress(player, progress, quest, requirementKey, item.amount);
         }
         private void OnItemStacked(Item item, Item target, int amount)
         {
-            if (amount <= 0)
+            if (amount <= 0 || target?.info == null)
                 return;
             var player = target?.parent?.GetOwnerPlayer()
                          ?? target?.GetOwnerPlayer()
-                         ?? item?.GetOwnerPlayer()
+                         ?? target?.parent?.playerOwner
                          ?? target?.parent?.entityOwner?.ToPlayer();
             if (player == null)
                 return;
-            var info = target?.info ?? item?.info;
-            if (info?.shortname == null)
-                return;
-            var normalizedKey = NormalizeRequirementKey(info.shortname);
             if (!TryGetActiveQuest(player, out var progress, out var quest))
                 return;
-            if (quest.HasInventoryTrackedRequirements)
-                UpdateInventoryTrackedProgress(player, progress, quest);
-            if (ShouldIgnoreContainerGainForGatherQuest(quest, normalizedKey))
+            if (!QuestUsesInventoryTracking(quest))
                 return;
-            if (InventoryTrackedRequirementKeys.Contains(normalizedKey))
+            var requirementKey = NormalizeRequirementKey(target.info.shortname);
+            if (requirementKey.Equals("cloth", StringComparison.OrdinalIgnoreCase))
                 return;
-            var requirementOverride = normalizedKey;
-            if (quest.Requirements.ContainsKey("fish.any") && IsFishRequirement(normalizedKey))
-            {
-                requirementOverride = "fish.any";
-            }
-            HandleQuestItemAcquired(player, progress, quest, info.shortname, amount, requirementOverride);
+            if (!InventoryTrackedRequirementKeys.Contains(requirementKey))
+                return;
+            UpdateInventoryTrackedProgress(player, progress, quest, requirementKey, amount);
+        }
+        private void OnItemPickup(Item item, BasePlayer player)
+        {
+            if (item?.info == null || player == null)
+                return;
+            if (!TryGetActiveQuest(player, out var progress, out var quest))
+                return;
+            if (!QuestUsesInventoryTracking(quest))
+                return;
+            var requirementKey = NormalizeRequirementKey(item.info.shortname);
+            if (requirementKey.Equals("cloth", StringComparison.OrdinalIgnoreCase))
+                return;
+            if (!InventoryTrackedRequirementKeys.Contains(requirementKey))
+                return;
+            UpdateInventoryTrackedProgress(player, progress, quest, requirementKey, item.amount);
         }
         private void OnEntityBuilt(Planner planner, GameObject go)
         {
@@ -785,6 +860,7 @@ namespace Oxide.Plugins
         private void OnEntityDeath(BaseCombatEntity entity, HitInfo info)
         {
             if (entity == null || info == null) return;
+            if (entity is BaseCorpse || entity is LootableCorpse) return;
             var player = info.InitiatorPlayer;
             if (player == null) return;
             var shortName = entity.ShortPrefabName ?? string.Empty;
@@ -818,9 +894,21 @@ namespace Oxide.Plugins
             {
                 HandleQuestItemAcquired(player, "tiger.kill", 1);
             }
-            else if (shortName.IndexOf("barrel", StringComparison.OrdinalIgnoreCase) >= 0)
+            else if (IsRoadBarrel(entity))
             {
                 HandleQuestItemAcquired(player, "road.barrel", 1);
+            }
+        }
+        private void OnLootEntity(BasePlayer player, BaseEntity entity)
+        {
+            if (player == null || entity == null)
+                return;
+            var lootContainer = entity as LootContainer;
+            if (lootContainer == null)
+                return;
+            if (IsRoadsideCrate(lootContainer))
+            {
+                HandleQuestItemAcquired(player, "road.crate", 1);
             }
         }
         private void OnRecyclerToggle(Recycler recycler, BasePlayer player)
@@ -856,37 +944,44 @@ namespace Oxide.Plugins
                 return;
             TryFinishQuest(player, progress, quest);
         }
-        private void UpdateInventoryTrackedProgress(BasePlayer player, QuestProgress progress, QuestDefinition quest)
+        private void UpdateInventoryTrackedProgress(BasePlayer player, QuestProgress progress, QuestDefinition quest, string requirementKey, int allowedDelta)
         {
-            if (player == null || quest == null || !quest.HasInventoryTrackedRequirements)
+            if (player == null || quest == null || string.IsNullOrEmpty(requirementKey) || allowedDelta <= 0)
+                return;
+            if (!quest.Requirements.ContainsKey(requirementKey))
                 return;
             InitializeInventoryBaseline(player, progress, quest);
-            foreach (var req in quest.Requirements)
+            var currentAmount = GetItemAmount(player, requirementKey);
+            var baselineKnown = progress.InventoryBaseline.TryGetValue(requirementKey, out var baseline);
+            if (!baselineKnown)
             {
-                var normalizedKey = NormalizeRequirementKey(req.Key);
-                if (!InventoryTrackedRequirementKeys.Contains(normalizedKey)) continue;
-                var haveNow = GetItemAmount(player, req.Key);
-                var baseline = progress.InventoryBaseline.TryGetValue(req.Key, out var v) ? v : 0;
-                var delta = Mathf.Max(0, haveNow - baseline);
-                var currentProgress = progress.Progress.TryGetValue(req.Key, out var current) ? current : 0;
-                progress.Progress[req.Key] = Mathf.Min(Mathf.Max(currentProgress, delta), req.Value);
+                baseline = Math.Max(0, currentAmount - allowedDelta);
             }
+            var delta = Mathf.Max(0, currentAmount - baseline);
+            var applied = Mathf.Min(delta, allowedDelta);
+            if (!progress.Progress.ContainsKey(requirementKey))
+                progress.Progress[requirementKey] = 0;
+            progress.Progress[requirementKey] = Mathf.Min(
+                progress.Progress[requirementKey] + applied,
+                quest.Requirements[requirementKey]
+            );
+            progress.InventoryBaseline[requirementKey] = currentAmount;
             EvaluateQuestProgressFulfillment(player, progress, quest);
         }
         private void InitializeInventoryBaseline(BasePlayer player, QuestProgress progress, QuestDefinition quest)
         {
-            if (player == null || quest == null || !quest.HasInventoryTrackedRequirements)
+            if (player == null || quest == null || !QuestUsesInventoryTracking(quest))
                 return;
             if (progress.InventoryBaseline == null)
                 progress.InventoryBaseline = new Dictionary<string, int>();
             foreach (var req in quest.Requirements)
             {
                 var normalizedKey = NormalizeRequirementKey(req.Key);
-                if (!InventoryTrackedRequirementKeys.Contains(normalizedKey)) continue;
+                if (!InventoryTrackedRequirementKeys.Contains(normalizedKey))
+                    continue;
                 if (progress.InventoryBaseline.ContainsKey(req.Key))
                     continue;
-                var currentAmount = GetItemAmount(player, req.Key);
-                progress.InventoryBaseline[req.Key] = currentAmount;
+                progress.InventoryBaseline[req.Key] = GetItemAmount(player, req.Key);
             }
         }
         private bool HasMetAllRequirements(QuestProgress progress, QuestDefinition quest)
@@ -905,35 +1000,6 @@ namespace Oxide.Plugins
             var definition = FindItemDefinitionWithFallback(shortName);
             if (definition == null) return 0;
             return player.inventory.GetAmount(definition.itemid);
-        }
-        private Item FindItemInInventories(BasePlayer player, string shortName)
-        {
-            if (player == null || string.IsNullOrEmpty(shortName))
-                return null;
-            var definition = FindItemDefinitionWithFallback(shortName);
-            Item FindInContainer(ItemContainer container)
-            {
-                if (container == null)
-                    return null;
-                foreach (var item in container.itemList)
-                {
-                    if (item?.info == null)
-                        continue;
-                    if (definition != null)
-                    {
-                        if (item.info == definition)
-                            return item;
-                    }
-                    else if (item.info.shortname.Equals(shortName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return item;
-                    }
-                }
-                return null;
-            }
-            return FindInContainer(player.inventory?.containerMain)
-                ?? FindInContainer(player.inventory?.containerBelt)
-                ?? FindInContainer(player.inventory?.containerWear);
         }
         // =========================
         // REWARD GATING
@@ -1289,6 +1355,7 @@ namespace Oxide.Plugins
             progress.RewardPending = false;
             progress.Started = true;
             SavePlayerData();
+            InitializeInventoryBaseline(target, progress, quests[progress.QuestId]);
             if (questUiVisible.Contains(target.userID))
             {
                 CuiHelper.DestroyUi(target, UiRoot);
@@ -1359,11 +1426,7 @@ namespace Oxide.Plugins
                 SendReply(player, Prefix + DevPlaceholderMsg);
                 return;
             }
-            if (quest.HasInventoryTrackedRequirements)
-            {
-                InitializeInventoryBaseline(player, progress, quest);
-                UpdateInventoryTrackedProgress(player, progress, quest);
-            }
+            InitializeInventoryBaseline(player, progress, quest);
             if (HasMetAllRequirements(progress, quest))
             {
                 TryFinishQuest(player, progress, quest);
@@ -1472,18 +1535,6 @@ namespace Oxide.Plugins
         // =========================
         // HELPERS
         // =========================
-        private bool ShouldIgnoreContainerGainForGatherQuest(QuestDefinition quest, string normalizedKey)
-        {
-            if (quest == null || string.IsNullOrEmpty(normalizedKey))
-                return false;
-            if ((quest.Id == 1 || quest.Id == 3) &&
-                (normalizedKey.Equals("wood", StringComparison.OrdinalIgnoreCase) ||
-                 normalizedKey.Equals("stones", StringComparison.OrdinalIgnoreCase)))
-            {
-                return true;
-            }
-            return false;
-        }
         private string BuildStarterCompletionMessage()
         {
             return "<size=18><color=#D87C2A><b>Starter quest complete!</b></color></size>\n" +
@@ -1532,10 +1583,16 @@ namespace Oxide.Plugins
             }
             if (shortName.StartsWith("door.hinged", StringComparison.OrdinalIgnoreCase) || shortName.StartsWith("door.double.hinged", StringComparison.OrdinalIgnoreCase))
             {
+                if (shortName.IndexOf("industrial", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "door.hinged.metal";
                 if (shortName.IndexOf("wood", StringComparison.OrdinalIgnoreCase) >= 0)
                     return "door.hinged.wood";
                 if (shortName.IndexOf("metal", StringComparison.OrdinalIgnoreCase) >= 0 || shortName.IndexOf("toptier", StringComparison.OrdinalIgnoreCase) >= 0 || shortName.IndexOf("armored", StringComparison.OrdinalIgnoreCase) >= 0)
                     return "door.hinged.metal";
+            }
+            if (shortName.IndexOf("factorydoor", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "door.hinged.metal";
             }
             if (shortName.Equals("bow", StringComparison.OrdinalIgnoreCase) || shortName.Equals("weapon.bow", StringComparison.OrdinalIgnoreCase)
                 || shortName.IndexOf("bow.hunting", StringComparison.OrdinalIgnoreCase) >= 0 || shortName.IndexOf("bow.compound", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -1575,6 +1632,125 @@ namespace Oxide.Plugins
                 default:
                     return false;
             }
+        }
+        private bool IsHempDispenser(BaseEntity entity, ResourceDispenser dispenser)
+        {
+            var shortName = entity?.ShortPrefabName ?? string.Empty;
+            if (shortName.IndexOf("hemp", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            var prefabName = entity?.PrefabName ?? string.Empty;
+            if (prefabName.IndexOf("hemp", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            return shortName.IndexOf("collectable", StringComparison.OrdinalIgnoreCase) >= 0
+                   && prefabName.IndexOf("hemp", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+        private bool IsHempCollectible(CollectibleEntity entity)
+        {
+            var shortName = entity?.ShortPrefabName ?? string.Empty;
+            if (shortName.IndexOf("hemp", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            var prefabName = entity?.PrefabName ?? string.Empty;
+            return prefabName.IndexOf("hemp", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+        private void HandleHempCollectiblePickup(Item item, BasePlayer player, CollectibleEntity entity)
+        {
+            if (item?.info == null || player == null)
+                return;
+            HandleHempCollectiblePickup(item.info.shortname, item.amount, player, entity);
+        }
+        private void HandleHempCollectiblePickup(string shortName, int amount, BasePlayer player, CollectibleEntity entity)
+        {
+            if (string.IsNullOrEmpty(shortName) || amount <= 0 || player == null)
+                return;
+            if (!TryGetActiveQuest(player, out var progress, out var quest))
+                return;
+            if (entity != null && !IsHempCollectible(entity))
+                return;
+            if (shortName.Equals("hemp", StringComparison.OrdinalIgnoreCase))
+            {
+                HandleQuestItemAcquired(player, progress, quest, "cloth", amount * HempClothPerHemp, "cloth");
+                return;
+            }
+            if (shortName.Equals("cloth", StringComparison.OrdinalIgnoreCase))
+            {
+                HandleQuestItemAcquired(player, progress, quest, "cloth", amount, "cloth");
+            }
+        }
+        private bool QuestUsesInventoryTracking(QuestDefinition quest)
+        {
+            if (quest == null)
+                return false;
+            foreach (var req in quest.Requirements)
+            {
+                var normalizedKey = NormalizeRequirementKey(req.Key);
+                if (InventoryTrackedRequirementKeys.Contains(normalizedKey))
+                    return true;
+            }
+            return false;
+        }
+        private bool TryGetOvenOwner(ItemContainer container, out BaseOven oven)
+        {
+            oven = container?.entityOwner as BaseOven;
+            return oven != null;
+        }
+        private bool IsFurnaceOven(BaseOven oven)
+        {
+            var shortName = oven?.ShortPrefabName ?? string.Empty;
+            return shortName.IndexOf("furnace", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+        private bool IsFuelOven(BaseOven oven)
+        {
+            var shortName = oven?.ShortPrefabName ?? string.Empty;
+            return shortName.IndexOf("furnace", StringComparison.OrdinalIgnoreCase) >= 0
+                   || shortName.IndexOf("refinery", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+        private bool TryGetLootContainer(ItemContainer container, out LootContainer lootContainer)
+        {
+            lootContainer = container?.entityOwner as LootContainer;
+            return lootContainer != null;
+        }
+        private bool IsRoadsideCrate(LootContainer lootContainer)
+        {
+            var shortName = lootContainer?.ShortPrefabName ?? string.Empty;
+            if (string.IsNullOrEmpty(shortName))
+                return false;
+            switch (shortName)
+            {
+                case "crate_basic":
+                case "crate_normal":
+                case "crate_normal_2":
+                case "crate_normal_2_food":
+                case "crate_normal_2_medical":
+                case "crate_tools":
+                case "crate_elite":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+        private bool IsRoadLootContainer(LootContainer lootContainer)
+        {
+            var shortName = lootContainer?.ShortPrefabName ?? string.Empty;
+            if (string.IsNullOrEmpty(shortName))
+                return false;
+            if (shortName.IndexOf("loot-barrel", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            if (shortName.IndexOf("crate", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            if (shortName.IndexOf("road", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            if (shortName.IndexOf("trash", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            if (shortName.IndexOf("toolbox", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            return false;
+        }
+        private bool IsRoadBarrel(BaseCombatEntity entity)
+        {
+            var shortName = entity?.ShortPrefabName ?? string.Empty;
+            if (string.IsNullOrEmpty(shortName))
+                return false;
+            return shortName.IndexOf("loot-barrel", StringComparison.OrdinalIgnoreCase) >= 0;
         }
         private string BuildRewardLine(QuestDefinition quest)
         {
@@ -1824,8 +2000,12 @@ namespace Oxide.Plugins
                     return "Building pieces";
                 case "road.barrel":
                     return "Road barrels";
+                case "road.crate":
+                    return "Loot Crates";
                 case "recycler_use":
                     return "Recycler";
+                case "furnace.crafted":
+                    return "Furnace crafted";
                 case "furnace.placed":
                     return "Furnace placed";
                 case "box.wooden.crafted":
