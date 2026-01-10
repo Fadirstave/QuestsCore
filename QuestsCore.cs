@@ -91,6 +91,15 @@ namespace Oxide.Plugins
             "lowgradefuel",
             "cloth",
         };
+        private static readonly HashSet<string> EventTrackedRequirementKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "wood",
+            "stones",
+            "metal.ore",
+            "sulfur.ore",
+            "scrap",
+            "lowgradefuel",
+        };
         // =========================
         // DATA
         // =========================
@@ -124,7 +133,7 @@ namespace Oxide.Plugins
 		private const float QuestUiAlpha = 0.85f;
         private const float UiSwapDelay = 0.4f;
         private const float RewardDelaySeconds = 1f;
-        private const string QuestBackgroundUrl = "https://cdn3.mapstr.gg/2bd110c855d767874b03fbd323274237.png";
+        private const string QuestBackgroundUrl = "https://cdn3.mapstr.gg/6af225b4ae8bbdca41579b743a1c6c11.png";
         private const string QuestContainerAnchorMin = "0.377 0.115";
         private const string QuestContainerAnchorMax = "0.611 0.259";
         // =========================
@@ -463,7 +472,7 @@ namespace Oxide.Plugins
             {
                 Id = 15,
                 Title = "Quest XV — Smelting",
-                Description = "Pull metal fragments from a furnace output.",
+                Description = "Collect 500 metal fragments.",
                 Requirements = new Dictionary<string, int>
                 {
                     ["metal.fragments"] = 500
@@ -490,21 +499,7 @@ namespace Oxide.Plugins
             quests[17] = new QuestDefinition
             {
                 Id = 17,
-                Title = "Quest XVII — Repairs",
-                Description = "Craft a repair bench and keep thy gear in shape.",
-                Requirements = new Dictionary<string, int>
-                {
-                    ["repair.bench"] = 1
-                },
-                Rewards = new List<QuestReward>
-                {
-                    new QuestReward { ShortName = "basicblueprintfragment", Amount = 1 }
-                }
-            };
-            quests[18] = new QuestDefinition
-            {
-                Id = 18,
-                Title = "Quest XVIII — Spoils of the road I",
+                Title = "Quest XVII — Spoils of the road I",
                 Description = "Craft a machete and break roadside barrels.",
                 Requirements = new Dictionary<string, int>
                 {
@@ -516,10 +511,10 @@ namespace Oxide.Plugins
                     new QuestReward { ShortName = "scrap", Amount = 25 }
                 }
             };
-            quests[19] = new QuestDefinition
+            quests[18] = new QuestDefinition
             {
-                Id = 19,
-                Title = "Quest XIX — Spoils of the road II",
+                Id = 18,
+                Title = "Quest XVIII — Spoils of the road II",
                 Description = "Loot some roadside Crates",
                 Requirements = new Dictionary<string, int>
                 {
@@ -530,10 +525,10 @@ namespace Oxide.Plugins
                     new QuestReward { ShortName = "scrap", Amount = 25 }
                 }
             };
-            quests[20] = new QuestDefinition
+            quests[19] = new QuestDefinition
             {
-                Id = 20,
-                Title = "Quest XX — Recycling",
+                Id = 19,
+                Title = "Quest XIX — Recycling",
                 Description = "Use the recycler to break down unwanted items.",
                 Requirements = new Dictionary<string, int>
                 {
@@ -544,10 +539,10 @@ namespace Oxide.Plugins
                     new QuestReward { ShortName = "basicblueprintfragment", Amount = 2 }
                 }
             };
-            quests[21] = new QuestDefinition
+            quests[20] = new QuestDefinition
             {
-                Id = 21,
-                Title = "Quest XXI — Workbench",
+                Id = 20,
+                Title = "Quest XX — Workbench",
                 Description = "Craft a workbench level 1.",
                 Requirements = new Dictionary<string, int>
                 {
@@ -556,6 +551,20 @@ namespace Oxide.Plugins
                 Rewards = new List<QuestReward>
                 {
                     new QuestReward { ShortName = "basicblueprintfragment", Amount = 2 }
+                }
+            };
+            quests[21] = new QuestDefinition
+            {
+                Id = 21,
+                Title = "Quest XXI — Repairs",
+                Description = "Craft a repair bench and keep thy gear in shape.",
+                Requirements = new Dictionary<string, int>
+                {
+                    ["repair.bench"] = 1
+                },
+                Rewards = new List<QuestReward>
+                {
+                    new QuestReward { ShortName = "basicblueprintfragment", Amount = 1 }
                 }
             };
             quests[22] = new QuestDefinition
@@ -679,6 +688,16 @@ namespace Oxide.Plugins
             var normalizedKey = NormalizeRequirementKey(shortName);
             if (normalizedKey.Equals("cloth", StringComparison.OrdinalIgnoreCase) && !IsHempDispenser(entity, dispenser))
                 return;
+            if (EventTrackedRequirementKeys.Contains(normalizedKey))
+            {
+                NextTick(() =>
+                {
+                    if (player == null || !player.IsConnected)
+                        return;
+                    UpdateInventoryTrackedProgress(player, progress, quest, normalizedKey, int.MaxValue);
+                });
+                return;
+            }
             HandleQuestItemAcquired(player, progress, quest, shortName, item.amount, normalizedKey);
         }
         private void OnCollectiblePickup(Item item, BasePlayer player, CollectibleEntity entity)
@@ -742,11 +761,6 @@ namespace Oxide.Plugins
             var shortName = item.info.shortname;
             if (TryGetOvenOwner(container, out var oven))
             {
-                if (shortName.Equals("metal.fragments", StringComparison.OrdinalIgnoreCase) && IsFurnaceOven(oven))
-                {
-                    HandleQuestItemAcquired(player, "metal.fragments", item.amount, "metal.fragments");
-                    return;
-                }
                 if (shortName.Equals("lowgradefuel", StringComparison.OrdinalIgnoreCase) && IsFuelOven(oven))
                 {
                     HandleQuestItemAcquired(player, "lowgradefuel", item.amount, "lowgradefuel");
@@ -760,6 +774,14 @@ namespace Oxide.Plugins
                     HandleQuestItemAcquired(player, "scrap", item.amount, "scrap");
                 }
             }
+            if (!TryGetActiveQuest(player, out var progress, out var quest))
+                return;
+            if (!QuestUsesInventoryTracking(quest))
+                return;
+            var requirementKey = NormalizeRequirementKey(shortName);
+            if (!EventTrackedRequirementKeys.Contains(requirementKey))
+                return;
+            progress.InventoryBaseline[requirementKey] = GetItemAmount(player, requirementKey);
         }
         private void OnItemAddedToContainer(ItemContainer container, Item item)
         {
@@ -778,6 +800,8 @@ namespace Oxide.Plugins
             if (requirementKey.Equals("cloth", StringComparison.OrdinalIgnoreCase))
                 return;
             if (!InventoryTrackedRequirementKeys.Contains(requirementKey))
+                return;
+            if (EventTrackedRequirementKeys.Contains(requirementKey))
                 return;
             UpdateInventoryTrackedProgress(player, progress, quest, requirementKey, item.amount);
         }
@@ -800,6 +824,8 @@ namespace Oxide.Plugins
                 return;
             if (!InventoryTrackedRequirementKeys.Contains(requirementKey))
                 return;
+            if (EventTrackedRequirementKeys.Contains(requirementKey))
+                return;
             UpdateInventoryTrackedProgress(player, progress, quest, requirementKey, amount);
         }
         private void OnItemPickup(Item item, BasePlayer player)
@@ -814,6 +840,8 @@ namespace Oxide.Plugins
             if (requirementKey.Equals("cloth", StringComparison.OrdinalIgnoreCase))
                 return;
             if (!InventoryTrackedRequirementKeys.Contains(requirementKey))
+                return;
+            if (EventTrackedRequirementKeys.Contains(requirementKey))
                 return;
             UpdateInventoryTrackedProgress(player, progress, quest, requirementKey, item.amount);
         }
@@ -955,6 +983,10 @@ namespace Oxide.Plugins
             {
                 baseline = Math.Max(0, currentAmount - allowedDelta);
             }
+            else if (currentAmount < baseline)
+            {
+                baseline = currentAmount;
+            }
             var delta = Mathf.Max(0, currentAmount - baseline);
             var applied = Mathf.Min(delta, allowedDelta);
             if (!progress.Progress.ContainsKey(requirementKey))
@@ -1090,8 +1122,12 @@ namespace Oxide.Plugins
                         SendReply(player, BuildStarterCompletionMessage());
                     }
                 }
-                CuiHelper.DestroyUi(player, UiRoot);
-                questUiVisible.Remove(player.userID);
+                if (questUiVisible.Contains(player.userID))
+                {
+                    CuiHelper.DestroyUi(player, QuestHeader);
+                    CuiHelper.DestroyUi(player, QuestLore);
+                    CuiHelper.DestroyUi(player, QuestGoals);
+                }
                 PlayQuestCompleteSound(player);
                 timer.Once(UiSwapDelay, () =>
                 {
@@ -1118,6 +1154,8 @@ namespace Oxide.Plugins
                             if (player == null || !player.IsConnected) return;
                             CuiHelper.DestroyUi(player, QuestCompleteRoot);
                             questCompleteVisible.Remove(player.userID);
+                            CuiHelper.DestroyUi(player, UiRoot);
+                            questUiVisible.Remove(player.userID);
                         });
                     }
                 });
@@ -1461,24 +1499,33 @@ namespace Oxide.Plugins
         }
         private void DrawQuestUi(BasePlayer player, QuestProgress progress, QuestDefinition quest)
         {
-            CuiHelper.DestroyUi(player, UiRoot);
             var lines = BuildDescriptionLines(quest);
             var c = new CuiElementContainer();
-            c.Add(new CuiPanel
+            if (!questUiVisible.Contains(player.userID))
             {
-                Image = { Color = "0 0 0 0" },
-                RectTransform = { AnchorMin = QuestContainerAnchorMin, AnchorMax = QuestContainerAnchorMax }
-            }, "Hud", UiRoot);
-            c.Add(new CuiElement
-            {
-                Name = $"{UiRoot}.Background",
-                Parent = UiRoot,
-                Components =
+                CuiHelper.DestroyUi(player, UiRoot);
+                c.Add(new CuiPanel
                 {
-                    new CuiRawImageComponent { Url = QuestBackgroundUrl, Color = "1 1 1 0.70" },
-                    new CuiRectTransformComponent { AnchorMin = "0 0", AnchorMax = "1 1" }
-                }
-            });
+                    Image = { Color = "0 0 0 0" },
+                    RectTransform = { AnchorMin = QuestContainerAnchorMin, AnchorMax = QuestContainerAnchorMax }
+                }, "Hud", UiRoot);
+                c.Add(new CuiElement
+                {
+                    Name = $"{UiRoot}.Background",
+                    Parent = UiRoot,
+                    Components =
+                    {
+                        new CuiRawImageComponent { Url = QuestBackgroundUrl, Color = "1 1 1 0.70" },
+                        new CuiRectTransformComponent { AnchorMin = "0 0", AnchorMax = "1 1" }
+                    }
+                });
+            }
+            else
+            {
+                CuiHelper.DestroyUi(player, QuestHeader);
+                CuiHelper.DestroyUi(player, QuestLore);
+                CuiHelper.DestroyUi(player, QuestGoals);
+            }
             c.Add(new CuiLabel
             {
                 Text = { Text = quest.Title, FontSize = QuestHeaderFontSize, Align = TextAnchor.MiddleCenter, Color = "0.97 0.93 0.86 1" },
@@ -1508,16 +1555,19 @@ namespace Oxide.Plugins
                 Image = { Color = "0 0 0 0" },
                 RectTransform = { AnchorMin = QuestContainerAnchorMin, AnchorMax = QuestContainerAnchorMax }
             }, "Hud", QuestCompleteRoot);
-            c.Add(new CuiElement
+            if (!questUiVisible.Contains(player.userID))
             {
-                Name = $"{QuestCompleteRoot}.Background",
-                Parent = QuestCompleteRoot,
-                Components =
+                c.Add(new CuiElement
                 {
-                    new CuiRawImageComponent { Url = QuestBackgroundUrl, Color = "1 1 1 0.70" },
-                    new CuiRectTransformComponent { AnchorMin = "0 0", AnchorMax = "1 1" }
-                }
-            });
+                    Name = $"{QuestCompleteRoot}.Background",
+                    Parent = QuestCompleteRoot,
+                    Components =
+                    {
+                        new CuiRawImageComponent { Url = QuestBackgroundUrl, Color = "1 1 1 0.70" },
+                        new CuiRectTransformComponent { AnchorMin = "0 0", AnchorMax = "1 1" }
+                    }
+                });
+            }
             c.Add(new CuiLabel
             {
                 Text = { Text = "QUEST COMPLETE", FontSize = QuestHeaderFontSize, Align = TextAnchor.MiddleCenter, Color = "0.97 0.93 0.86 1" },
@@ -1541,8 +1591,8 @@ namespace Oxide.Plugins
         private string BuildStarterCompletionMessage()
         {
             return "<size=18><color=#D87C2A><b>Starter quest complete!</b></color></size>\n" +
-                   "<color=#FFFFFF>Additional quest chains can be unlocked by installing expansion plugins. Start one with /quest <b>NAME</b> once available.</color>\n" +
-                   "<color=#AAAAAA>The questing system is still in a very early stage and many quest chains may not be available yet! Leave me feedback in Discord #bug-reports.</color>";
+                   "<color=#FFFFFF>New quest chains unlocked! Start one with <b>/quest NAME</b> when ready.</color>\n" +
+                   "<color=#AAAAAA>The questing system is in a early dev stage and many quest chains may not be available yet! Leave me feedback in Discord #bug-reports.</color>";
         }
         private List<string> BuildDescriptionLines(QuestDefinition quest)
         {
@@ -1659,11 +1709,15 @@ namespace Oxide.Plugins
         {
             if (item?.info == null || player == null)
                 return;
+            if (HandleResourceCollectiblePickup(item.info.shortname, player, entity))
+                return;
             HandleHempCollectiblePickup(item.info.shortname, item.amount, player, entity);
         }
         private void HandleHempCollectiblePickup(string shortName, int amount, BasePlayer player, CollectibleEntity entity)
         {
             if (string.IsNullOrEmpty(shortName) || amount <= 0 || player == null)
+                return;
+            if (HandleResourceCollectiblePickup(shortName, player, entity))
                 return;
             if (!TryGetActiveQuest(player, out var progress, out var quest))
                 return;
@@ -1678,6 +1732,23 @@ namespace Oxide.Plugins
             {
                 HandleQuestItemAcquired(player, progress, quest, "cloth", amount, "cloth");
             }
+        }
+        private bool HandleResourceCollectiblePickup(string shortName, BasePlayer player, CollectibleEntity entity)
+        {
+            if (string.IsNullOrEmpty(shortName) || player == null)
+                return false;
+            var requirementKey = NormalizeRequirementKey(shortName);
+            if (!EventTrackedRequirementKeys.Contains(requirementKey))
+                return false;
+            if (!TryGetActiveQuest(player, out var progress, out var quest))
+                return true;
+            NextTick(() =>
+            {
+                if (player == null || !player.IsConnected)
+                    return;
+                UpdateInventoryTrackedProgress(player, progress, quest, requirementKey, int.MaxValue);
+            });
+            return true;
         }
         private bool QuestUsesInventoryTracking(QuestDefinition quest)
         {
