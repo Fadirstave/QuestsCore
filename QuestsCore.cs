@@ -103,9 +103,9 @@ namespace Oxide.Plugins
         // UI IDS
         // =========================
         private const string UiRoot = "QuestsUI.Root";
-        private const string QuestBar = "QuestsUI.QuestBar";
-        private const string Parchment = "QuestsUI.Parchment";
-        private const string GoalBar = "QuestsUI.GoalBar";
+        private const string QuestHeader = "QuestsUI.Header";
+        private const string QuestLore = "QuestsUI.Lore";
+        private const string QuestGoals = "QuestsUI.Goals";
         private const string QuestCompleteRoot = "QuestsUI.CompleteOverlay";
         private const string QuestCompleteTop = "QuestsUI.CompleteTop";
         private const string QuestCompleteParchment = "QuestsUI.CompleteParchment";
@@ -118,17 +118,15 @@ namespace Oxide.Plugins
         // =========================
         private const int MaxCharsPerLine = 85;
         private const int MaxLines = 2;
-        private const float QuestBarHeight = 0.12f;
-        private const float GoalBarHeight = 0.10f;
-        private const float LineHeight = 0.055f;
-        private const float HotbarOffsetY = -0.05f;
-        private const float UiMinOffsetY = -0.05f;
-        private const int QuestFontSize = 14;
-        private const int BodyFontSize = 11;
-        private const int GoalFontSize = 12;
-        private const float UiAlpha = 0.65f;
-        private const float UiSwapDelay = 0.6f;
+        private const int QuestHeaderFontSize = 16;
+        private const int QuestLoreFontSize = 12;
+        private const int QuestGoalsFontSize = 12;
+		private const float QuestUiAlpha = 0.85f;
+        private const float UiSwapDelay = 0.4f;
         private const float RewardDelaySeconds = 1f;
+        private const string QuestBackgroundUrl = "https://cdn3.mapstr.gg/2bd110c855d767874b03fbd323274237.png";
+        private const string QuestContainerAnchorMin = "0.377 0.115";
+        private const string QuestContainerAnchorMax = "0.611 0.259";
         // =========================
         // CHAT
         // =========================
@@ -997,9 +995,36 @@ namespace Oxide.Plugins
         }
         private int GetItemAmount(BasePlayer player, string shortName)
         {
+            if (player?.inventory == null) return 0;
             var definition = FindItemDefinitionWithFallback(shortName);
             if (definition == null) return 0;
-            return player.inventory.GetAmount(definition.itemid);
+            int total = 0;
+            foreach (var item in EnumerateInventoryItems(player.inventory))
+            {
+                if (item?.info == null)
+                    continue;
+                if (item.info.itemid == definition.itemid)
+                    total += item.amount;
+            }
+            return total;
+        }
+        private IEnumerable<Item> EnumerateInventoryItems(PlayerInventory inventory)
+        {
+            if (inventory?.containerMain != null)
+            {
+                foreach (var item in inventory.containerMain.itemList)
+                    yield return item;
+            }
+            if (inventory?.containerBelt != null)
+            {
+                foreach (var item in inventory.containerBelt.itemList)
+                    yield return item;
+            }
+            if (inventory?.containerWear != null)
+            {
+                foreach (var item in inventory.containerWear.itemList)
+                    yield return item;
+            }
         }
         // =========================
         // REWARD GATING
@@ -1438,48 +1463,37 @@ namespace Oxide.Plugins
         {
             CuiHelper.DestroyUi(player, UiRoot);
             var lines = BuildDescriptionLines(quest);
-            float parchmentHeight = Mathf.Max(LineHeight * 2, lines.Count * LineHeight);
-            float totalHeight = QuestBarHeight + parchmentHeight + GoalBarHeight;
-            float offsetY = UiMinOffsetY + HotbarOffsetY;
             var c = new CuiElementContainer();
             c.Add(new CuiPanel
             {
                 Image = { Color = "0 0 0 0" },
-                RectTransform = { AnchorMin = $"0.38 {offsetY}", AnchorMax = $"0.61 {offsetY + totalHeight}" }
+                RectTransform = { AnchorMin = QuestContainerAnchorMin, AnchorMax = QuestContainerAnchorMax }
             }, "Hud", UiRoot);
-            float currentTop = 1f;
-            c.Add(new CuiPanel
+            c.Add(new CuiElement
             {
-                Image = { Color = $"0.48 0.12 0.12 {UiAlpha}" },
-                RectTransform = { AnchorMin = $"0 {currentTop - QuestBarHeight}", AnchorMax = $"1 {currentTop}" }
-            }, UiRoot, QuestBar);
+                Name = $"{UiRoot}.Background",
+                Parent = UiRoot,
+                Components =
+                {
+                    new CuiRawImageComponent { Url = QuestBackgroundUrl, Color = "1 1 1 0.70" },
+                    new CuiRectTransformComponent { AnchorMin = "0 0", AnchorMax = "1 1" }
+                }
+            });
             c.Add(new CuiLabel
             {
-                Text = { Text = quest.Title, FontSize = QuestFontSize, Align = TextAnchor.MiddleCenter, Color = "0.95 0.91 0.85 1" },
-                RectTransform = { AnchorMin = "0 0", AnchorMax = "1 1" }
-            }, QuestBar);
-            currentTop -= QuestBarHeight;
-            c.Add(new CuiPanel
-            {
-                Image = { Color = $"0.85 0.78 0.63 {UiAlpha}" },
-                RectTransform = { AnchorMin = $"0 {currentTop - parchmentHeight}", AnchorMax = $"1 {currentTop}" }
-            }, UiRoot, Parchment);
+                Text = { Text = quest.Title, FontSize = QuestHeaderFontSize, Align = TextAnchor.MiddleCenter, Color = "0.97 0.93 0.86 1" },
+                RectTransform = { AnchorMin = "0 0.76", AnchorMax = "1 1.00" }
+            }, UiRoot, QuestHeader);
             c.Add(new CuiLabel
             {
-                Text = { Text = string.Join("\n", lines), FontSize = BodyFontSize, Align = TextAnchor.MiddleCenter, Color = "0.23 0.18 0.12 1" },
-                RectTransform = { AnchorMin = "0 0", AnchorMax = "1 1" }
-            }, Parchment);
-            currentTop -= parchmentHeight;
-            c.Add(new CuiPanel
-            {
-                Image = { Color = $"0.48 0.12 0.12 {UiAlpha}" },
-                RectTransform = { AnchorMin = $"0 {currentTop - GoalBarHeight}", AnchorMax = $"1 {currentTop}" }
-            }, UiRoot, GoalBar);
+                Text = { Text = string.Join("\n", lines), FontSize = QuestLoreFontSize, Align = TextAnchor.MiddleCenter, Color = "0.23 0.18 0.12 1" },
+                RectTransform = { AnchorMin = "0.05 0.36", AnchorMax = "0.95 0.76" }
+            }, UiRoot, QuestLore);
             c.Add(new CuiLabel
             {
-                Text = { Text = BuildGoalText(progress, quest), FontSize = GoalFontSize, Align = TextAnchor.MiddleCenter, Color = "0.95 0.91 0.85 1" },
-                RectTransform = { AnchorMin = "0 0", AnchorMax = "1 1" }
-            }, GoalBar);
+                Text = { Text = BuildGoalText(progress, quest), FontSize = QuestGoalsFontSize, Align = TextAnchor.MiddleCenter, Color = "0.23 0.18 0.12 1" },
+                RectTransform = { AnchorMin = "0.05 0.10", AnchorMax = "0.95 0.35" }
+            }, UiRoot, QuestGoals);
             CuiHelper.AddUi(player, c);
         }
         // =========================
@@ -1488,48 +1502,37 @@ namespace Oxide.Plugins
         private void DrawQuestCompleteUI(BasePlayer player, QuestDefinition completedQuest)
         {
             CuiHelper.DestroyUi(player, QuestCompleteRoot);
-            float parchmentHeight = LineHeight * 2;
-            float totalHeight = QuestBarHeight + parchmentHeight + GoalBarHeight;
-            float offsetY = UiMinOffsetY + HotbarOffsetY;
             var c = new CuiElementContainer();
             c.Add(new CuiPanel
             {
                 Image = { Color = "0 0 0 0" },
-                RectTransform = { AnchorMin = $"0.38 {offsetY}", AnchorMax = $"0.61 {offsetY + totalHeight}" }
+                RectTransform = { AnchorMin = QuestContainerAnchorMin, AnchorMax = QuestContainerAnchorMax }
             }, "Hud", QuestCompleteRoot);
-            float currentTop = 1f;
-            c.Add(new CuiPanel
+            c.Add(new CuiElement
             {
-                Image = { Color = $"0.48 0.12 0.12 {UiAlpha}" },
-                RectTransform = { AnchorMin = $"0 {currentTop - QuestBarHeight}", AnchorMax = $"1 {currentTop}" }
+                Name = $"{QuestCompleteRoot}.Background",
+                Parent = QuestCompleteRoot,
+                Components =
+                {
+                    new CuiRawImageComponent { Url = QuestBackgroundUrl, Color = "1 1 1 0.70" },
+                    new CuiRectTransformComponent { AnchorMin = "0 0", AnchorMax = "1 1" }
+                }
+            });
+            c.Add(new CuiLabel
+            {
+                Text = { Text = "QUEST COMPLETE", FontSize = QuestHeaderFontSize, Align = TextAnchor.MiddleCenter, Color = "0.97 0.93 0.86 1" },
+                RectTransform = { AnchorMin = "0 0.76", AnchorMax = "1 1.00" }
             }, QuestCompleteRoot, QuestCompleteTop);
             c.Add(new CuiLabel
             {
-                Text = { Text = "QUEST COMPLETE", FontSize = QuestFontSize, Align = TextAnchor.MiddleCenter, Color = "0.95 0.91 0.85 1" },
-                RectTransform = { AnchorMin = "0 0", AnchorMax = "1 1" }
-            }, QuestCompleteTop);
-            currentTop -= QuestBarHeight;
-            c.Add(new CuiPanel
-            {
-                Image = { Color = $"0.85 0.78 0.63 {UiAlpha}" },
-                RectTransform = { AnchorMin = $"0 {currentTop - parchmentHeight}", AnchorMax = $"1 {currentTop}" }
+                Text = { Text = completedQuest.Title, FontSize = QuestLoreFontSize, Align = TextAnchor.MiddleCenter, Color = "0.23 0.18 0.12 1" },
+                RectTransform = { AnchorMin = "0.05 0.40", AnchorMax = "0.95 0.80" }
             }, QuestCompleteRoot, QuestCompleteParchment);
             c.Add(new CuiLabel
             {
-                Text = { Text = completedQuest.Title, FontSize = BodyFontSize, Align = TextAnchor.MiddleCenter, Color = "0.23 0.18 0.12 1" },
-                RectTransform = { AnchorMin = "0 0", AnchorMax = "1 1" }
-            }, QuestCompleteParchment);
-            currentTop -= parchmentHeight;
-            c.Add(new CuiPanel
-            {
-                Image = { Color = $"0.48 0.12 0.12 {UiAlpha}" },
-                RectTransform = { AnchorMin = $"0 {currentTop - GoalBarHeight}", AnchorMax = $"1 {currentTop}" }
+                Text = { Text = "Quest Complete", FontSize = QuestGoalsFontSize, Align = TextAnchor.MiddleCenter, Color = "0.23 0.18 0.12 1" },
+                RectTransform = { AnchorMin = "0.05 0.10", AnchorMax = "0.95 0.35" }
             }, QuestCompleteRoot, QuestCompleteBottom);
-            c.Add(new CuiLabel
-            {
-                Text = { Text = "Quest Complete", FontSize = GoalFontSize, Align = TextAnchor.MiddleCenter, Color = "0.95 0.91 0.85 1" },
-                RectTransform = { AnchorMin = "0 0", AnchorMax = "1 1" }
-            }, QuestCompleteBottom, "QuestsUI.CompleteBottom.Label");
             CuiHelper.AddUi(player, c);
         }
         // =========================
