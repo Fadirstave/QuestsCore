@@ -471,92 +471,92 @@ namespace Oxide.Plugins
             quests[15] = new QuestDefinition
             {
                 Id = 15,
-                Title = "Quest XV — Smelting",
-                Description = "Collect 500 metal fragments.",
+                Title = "Quest XV — Smelt Metal",
+                Description = "Smelt metal fragments for stronger constructions.",
                 Requirements = new Dictionary<string, int>
                 {
                     ["metal.fragments"] = 500
                 },
                 Rewards = new List<QuestReward>
                 {
-                    new QuestReward { ShortName = "metal.fragments", Amount = 500 }
+                    new QuestReward { ShortName = "wood", Amount = 2000 }
                 }
             };
             quests[16] = new QuestDefinition
             {
                 Id = 16,
-                Title = "Quest XVI — Better Door",
-                Description = "Forge a metal door and secure thy home.",
+                Title = "Quest XVI — Upgrade to Stone",
+                Description = "Upgrade thy base to stone for greater defense.",
                 Requirements = new Dictionary<string, int>
                 {
-                    ["door.hinged.metal"] = 1
+                    ["building_block"] = 30
                 },
                 Rewards = new List<QuestReward>
                 {
-                    new QuestReward { ShortName = "pie.fish", Amount = 1 }
+                    new QuestReward { ShortName = "stones", Amount = 3000 }
                 }
             };
             quests[17] = new QuestDefinition
             {
                 Id = 17,
-                Title = "Quest XVII — Spoils of the road I",
-                Description = "Craft a machete and break roadside barrels.",
+                Title = "Quest XVII — Roadside Scrap",
+                Description = "Scavenge scrap from the roadside.",
                 Requirements = new Dictionary<string, int>
                 {
-                    ["machete"] = 1,
-                    ["road.barrel"] = 3
+                    ["road.barrel"] = 10,
+                    ["road.crate"] = 5
                 },
                 Rewards = new List<QuestReward>
                 {
-                    new QuestReward { ShortName = "scrap", Amount = 25 }
+                    new QuestReward { ShortName = "scrap", Amount = 150 }
                 }
             };
             quests[18] = new QuestDefinition
             {
                 Id = 18,
-                Title = "Quest XVIII — Spoils of the road II",
-                Description = "Loot some roadside Crates",
+                Title = "Quest XVIII — Research Desk",
+                Description = "Use the research table to unlock new knowledge.",
                 Requirements = new Dictionary<string, int>
                 {
-                    ["road.crate"] = 3
+                    ["research.table"] = 1
                 },
                 Rewards = new List<QuestReward>
                 {
-                    new QuestReward { ShortName = "scrap", Amount = 25 }
+                    new QuestReward { ShortName = "basicblueprintfragment", Amount = 1 }
                 }
             };
             quests[19] = new QuestDefinition
             {
                 Id = 19,
-                Title = "Quest XIX — Recycling",
-                Description = "Use the recycler to break down unwanted items.",
+                Title = "Quest XIX — Recycler",
+                Description = "Recycle unwanted items to reclaim scrap.",
                 Requirements = new Dictionary<string, int>
                 {
                     ["recycler_use"] = 1
                 },
                 Rewards = new List<QuestReward>
                 {
-                    new QuestReward { ShortName = "basicblueprintfragment", Amount = 2 }
+                    new QuestReward { ShortName = "scrap", Amount = 100 }
                 }
             };
             quests[20] = new QuestDefinition
             {
                 Id = 20,
-                Title = "Quest XX — Workbench",
-                Description = "Craft a workbench level 1.",
+                Title = "Quest XX — Simple Fishing",
+                Description = "Catch fish from the sea.",
                 Requirements = new Dictionary<string, int>
                 {
-                    ["workbench1"] = 1
+                    ["fish.any"] = 1
                 },
                 Rewards = new List<QuestReward>
                 {
-                    new QuestReward { ShortName = "basicblueprintfragment", Amount = 2 }
+                    new QuestReward { ShortName = "pie.fish", Amount = 1 }
                 }
             };
             quests[21] = new QuestDefinition
             {
                 Id = 21,
-                Title = "Quest XXI — Repairs",
+                Title = "Quest XXI — Repair Bench",
                 Description = "Craft a repair bench and keep thy gear in shape.",
                 Requirements = new Dictionary<string, int>
                 {
@@ -605,13 +605,12 @@ namespace Oxide.Plugins
             }
         }
         [HookMethod("API_RegisterQuestExpansion")]
-        public void API_RegisterQuestExpansion(IQuestExpansion expansion)
+        public void API_RegisterQuestExpansion(string chainKey, Dictionary<int, object> quests)
         {
-            foreach (var kvp in expansion.GetQuests())
+            foreach (var kvp in quests)
             {
-                quests[kvp.Key] = kvp.Value;
+                RegisterQuestFromExpansion(chainKey, kvp.Key, kvp.Value);
             }
-            Puts($"[QuestsCore] Loaded quest expansion: {expansion.ChainKey}");
         }
         private void LoadPlayerData()
         {
@@ -658,80 +657,318 @@ namespace Oxide.Plugins
                 progress.Completed = false;
                 progress.RewardPending = false;
                 SavePlayerData();
-                InitializeInventoryBaseline(player, progress, quests[progress.QuestId]);
             }
             return progress;
         }
-        // =========================
-        // GATHER TRACKING
-        // =========================
-        private void OnDispenserGathered(ResourceDispenser dispenser, BaseEntity entity, Item item)
+        private bool TryGetQuestById(int questId, out QuestDefinition quest)
         {
-            var player = entity.ToPlayer();
-            if (player == null) return;
+            return quests.TryGetValue(questId, out quest);
+        }
+        private bool TryGetQuestByChain(string chainKey, int questId, out QuestDefinition quest)
+        {
+            quest = quests.Values.FirstOrDefault(q => q.ChainKey == chainKey && q.Id == questId);
+            return quest != null;
+        }
+        private bool TryGetFirstQuestInChain(string chainKey, out QuestDefinition quest)
+        {
+            quest = quests.Values.Where(q => q.ChainKey == chainKey).OrderBy(q => q.Id).FirstOrDefault();
+            return quest != null;
+        }
+        private bool TryGetLastQuestInChain(string chainKey, out QuestDefinition quest)
+        {
+            quest = quests.Values.Where(q => q.ChainKey == chainKey).OrderBy(q => q.Id).LastOrDefault();
+            return quest != null;
+        }
+        // =========================
+        // UI
+        // =========================
+        private void DrawQuestUi(BasePlayer player, QuestProgress progress, QuestDefinition quest)
+        {
+            if (player == null || progress == null || quest == null)
+                return;
+            DestroyQuestUi(player);
+            var container = new CuiElementContainer();
+            var panel = container.Add(new CuiPanel
+            {
+                Image = { Color = "1 1 1 0" },
+                RectTransform = { AnchorMin = QuestContainerAnchorMin, AnchorMax = QuestContainerAnchorMax },
+                CursorEnabled = false
+            }, "Hud", UiRoot);
+            container.Add(new CuiElement
+            {
+                Parent = panel,
+                Components =
+                {
+                    new CuiRawImageComponent
+                    {
+                        Url = QuestBackgroundUrl,
+                        Color = $"1 1 1 {QuestUiAlpha}"
+                    },
+                    new CuiRectTransformComponent
+                    {
+                        AnchorMin = "0 0",
+                        AnchorMax = "1 1"
+                    }
+                }
+            });
+            var title = quest.Title ?? "Quest";
+            container.Add(new CuiElement
+            {
+                Parent = panel,
+                Components =
+                {
+                    new CuiTextComponent
+                    {
+                        Text = title,
+                        FontSize = QuestHeaderFontSize,
+                        Align = TextAnchor.UpperCenter,
+                        Color = "1 1 1 1"
+                    },
+                    new CuiRectTransformComponent
+                    {
+                        AnchorMin = "0.05 0.7",
+                        AnchorMax = "0.95 0.95"
+                    }
+                }
+            });
+            var descriptionLines = BuildDescriptionLines(quest);
+            container.Add(new CuiElement
+            {
+                Parent = panel,
+                Components =
+                {
+                    new CuiTextComponent
+                    {
+                        Text = string.Join("\n", descriptionLines),
+                        FontSize = QuestLoreFontSize,
+                        Align = TextAnchor.UpperCenter,
+                        Color = "1 1 1 1"
+                    },
+                    new CuiRectTransformComponent
+                    {
+                        AnchorMin = "0.05 0.48",
+                        AnchorMax = "0.95 0.7"
+                    }
+                }
+            });
+            var goalText = BuildGoalText(progress, quest);
+            container.Add(new CuiElement
+            {
+                Parent = panel,
+                Components =
+                {
+                    new CuiTextComponent
+                    {
+                        Text = goalText,
+                        FontSize = QuestGoalsFontSize,
+                        Align = TextAnchor.UpperCenter,
+                        Color = "1 1 1 1"
+                    },
+                    new CuiRectTransformComponent
+                    {
+                        AnchorMin = "0.05 0.08",
+                        AnchorMax = "0.95 0.45"
+                    }
+                }
+            });
+            CuiHelper.AddUi(player, container);
+            questUiVisible.Add(player.userID);
+        }
+        private void DestroyQuestUi(BasePlayer player)
+        {
+            if (player == null)
+                return;
+            CuiHelper.DestroyUi(player, UiRoot);
+            questUiVisible.Remove(player.userID);
+        }
+        private void DrawUI(BasePlayer player)
+        {
             if (!TryGetActiveQuest(player, out var progress, out var quest))
                 return;
-            var shortName = item.info.shortname;
-            if (IsHempDispenser(entity, dispenser))
+            DrawQuestUi(player, progress, quest);
+        }
+        private void OnQuestCompleted(BasePlayer player, QuestDefinition quest)
+        {
+            if (player == null || quest == null)
+                return;
+            CuiHelper.DestroyUi(player, QuestCompleteRoot);
+            var container = new CuiElementContainer();
+            var panel = container.Add(new CuiPanel
             {
-                if (shortName.Equals("hemp", StringComparison.OrdinalIgnoreCase))
-                {
-                    HandleQuestItemAcquired(player, progress, quest, "cloth", item.amount * HempClothPerHemp, "cloth");
-                    return;
-                }
-                if (shortName.Equals("cloth", StringComparison.OrdinalIgnoreCase))
-                {
-                    HandleQuestItemAcquired(player, progress, quest, "cloth", item.amount, "cloth");
-                    return;
-                }
-            }
-            var normalizedKey = NormalizeRequirementKey(shortName);
-            if (normalizedKey.Equals("cloth", StringComparison.OrdinalIgnoreCase) && !IsHempDispenser(entity, dispenser))
-                return;
-            if (EventTrackedRequirementKeys.Contains(normalizedKey))
+                Image = { Color = "1 1 1 0" },
+                RectTransform = { AnchorMin = "0.4 0.4", AnchorMax = "0.6 0.6" },
+                CursorEnabled = false
+            }, "Hud", QuestCompleteRoot);
+            container.Add(new CuiElement
             {
-                NextTick(() =>
+                Parent = panel,
+                Components =
                 {
-                    if (player == null || !player.IsConnected)
-                        return;
-                    UpdateInventoryTrackedProgress(player, progress, quest, normalizedKey, int.MaxValue);
-                });
+                    new CuiRawImageComponent
+                    {
+                        Url = QuestBackgroundUrl,
+                        Color = $"1 1 1 {QuestUiAlpha}"
+                    },
+                    new CuiRectTransformComponent
+                    {
+                        AnchorMin = "0 0",
+                        AnchorMax = "1 1"
+                    }
+                }
+            });
+            var title = quest.Title ?? "Quest Complete";
+            container.Add(new CuiElement
+            {
+                Parent = panel,
+                Components =
+                {
+                    new CuiTextComponent
+                    {
+                        Text = $"{title}\nCompleted!",
+                        FontSize = 14,
+                        Align = TextAnchor.MiddleCenter,
+                        Color = "1 1 1 1"
+                    },
+                    new CuiRectTransformComponent
+                    {
+                        AnchorMin = "0.05 0.2",
+                        AnchorMax = "0.95 0.9"
+                    }
+                }
+            });
+            CuiHelper.AddUi(player, container);
+            questCompleteVisible.Add(player.userID);
+            timer.Once(3f, () =>
+            {
+                if (player == null) return;
+                CuiHelper.DestroyUi(player, QuestCompleteRoot);
+                questCompleteVisible.Remove(player.userID);
+            });
+        }
+        // =========================
+        // COMMANDS
+        // =========================
+        [ChatCommand("quest")]
+        private void CmdQuest(BasePlayer player, string command, string[] args)
+        {
+            if (player == null) return;
+            if (!TryGetActiveQuest(player, out var progress, out var quest))
+            {
+                progress = GetProgress(player);
+                progress.Started = true;
+                progress.Completed = false;
+                progress.RewardPending = false;
+                progress.Progress.Clear();
+                progress.InventoryBaseline.Clear();
+                if (quests.TryGetValue(progress.QuestId, out quest))
+                {
+                    progress.QuestId = quest.Id;
+                    InitializeInventoryBaseline(player, progress, quest);
+                    SavePlayerData();
+                    DrawQuestUi(player, progress, quest);
+                    SendReply(player, Prefix + "Quest started: " + quest.Title);
+                }
+                else
+                {
+                    SendReply(player, Prefix + "No quests available.");
+                }
                 return;
             }
-            HandleQuestItemAcquired(player, progress, quest, shortName, item.amount, normalizedKey);
+            if (questUiVisible.Contains(player.userID))
+            {
+                DestroyQuestUi(player);
+            }
+            else
+            {
+                DrawQuestUi(player, progress, quest);
+            }
         }
-        private void OnCollectiblePickup(Item item, BasePlayer player, CollectibleEntity entity)
+        [ChatCommand("reward")]
+        private void CmdReward(BasePlayer player, string command, string[] args)
         {
-            HandleHempCollectiblePickup(item, player, entity);
-        }
-        private void OnCollectiblePickup(Item item, BasePlayer player)
-        {
-            HandleHempCollectiblePickup(item, player, null);
-        }
-        private void OnCollectiblePickup(CollectibleEntity entity, BasePlayer player)
-        {
-            if (entity == null || player == null)
+            if (player == null) return;
+            if (!TryGetActiveQuest(player, out var progress, out var quest))
+            {
+                SendReply(player, Prefix + "No active quest found.");
                 return;
-            var itemAmount = entity.itemList != null && entity.itemList.Count() > 0
-                ? entity.itemList.FirstOrDefault()
-                : null;
-            if (itemAmount?.itemDef == null)
+            }
+            if (!progress.RewardPending)
+            {
+                SendReply(player, Prefix + "No reward is pending for your current quest.");
                 return;
-            var amount = Mathf.RoundToInt(itemAmount.amount);
-            if (amount <= 0)
-                return;
-            HandleHempCollectiblePickup(itemAmount.itemDef.shortname, amount, player, entity);
+            }
+            GiveQuestRewards(player, quest);
         }
-        private void OnItemCraft(ItemCraftTask task, BasePlayer crafter, Item item)
+        [ChatCommand("nextquest")]
+        private void CmdNextQuest(BasePlayer player, string command, string[] args)
         {
-            if (task == null || crafter == null) return;
-            craftTaskOwners[task] = crafter.userID;
+            if (!IsAdmin(player))
+            {
+                SendReply(player, Prefix + "You are not allowed to use this command.");
+                return;
+            }
+            var target = ResolvePlayerTarget(player, args.FirstOrDefault());
+            if (target == null)
+            {
+                SendReply(player, Prefix + "Target player not found.");
+                return;
+            }
+            var progress = GetProgress(target);
+            progress.Completed = true;
+            progress.RewardPending = false;
+            if (quests.TryGetValue(progress.QuestId + 1, out var nextQuest))
+            {
+                progress.QuestId = nextQuest.Id;
+                progress.Progress.Clear();
+                progress.InventoryBaseline.Clear();
+                progress.Completed = false;
+                InitializeInventoryBaseline(target, progress, nextQuest);
+                SavePlayerData();
+                DrawQuestUi(target, progress, nextQuest);
+                SendReply(player, Prefix + $"Moved {target.displayName} to quest {nextQuest.Id}.");
+            }
+            else
+            {
+                SendReply(player, Prefix + "No next quest available.");
+            }
         }
+        [ChatCommand("resetquest")]
+        private void CmdResetQuest(BasePlayer player, string command, string[] args)
+        {
+            if (!IsAdmin(player))
+            {
+                SendReply(player, Prefix + "You are not allowed to use this command.");
+                return;
+            }
+            var target = ResolvePlayerTarget(player, args.FirstOrDefault());
+            if (target == null)
+            {
+                SendReply(player, Prefix + "Target player not found.");
+                return;
+            }
+            var progress = GetProgress(target);
+            progress.QuestId = 1;
+            progress.Started = false;
+            progress.Completed = false;
+            progress.RewardPending = false;
+            progress.Progress.Clear();
+            progress.InventoryBaseline.Clear();
+            SavePlayerData();
+            DestroyQuestUi(target);
+            SendReply(player, Prefix + $"Reset quests for {target.displayName}.");
+        }
+        // =========================
+        // HOOKS / EVENTS
+        // =========================
         private void OnItemCraftFinished(ItemCraftTask task, Item item)
         {
+            if (task == null || item == null || item.info == null)
+                return;
             var player = GetCraftingPlayer(task, item);
-            if (player == null) return;
-            var normalizedKey = NormalizeRequirementKey(item.info.shortname);
+            if (player == null)
+                return;
+            var shortName = item.info.shortname;
+            var normalizedKey = NormalizeRequirementKey(shortName);
             string overrideKey = null;
             if (normalizedKey.Equals("box.wooden", StringComparison.OrdinalIgnoreCase))
                 overrideKey = "box.wooden.crafted";
@@ -739,7 +976,7 @@ namespace Oxide.Plugins
                 overrideKey = "furnace.crafted";
             if (!TryGetActiveQuest(player, out var progress, out var quest))
                 return;
-            HandleQuestItemAcquired(player, progress, quest, item.info.shortname, item.amount, overrideKey ?? normalizedKey);
+            HandleQuestItemAcquired(player, progress, quest, shortName, item.amount, overrideKey ?? normalizedKey);
             if (!TaskHasMoreCrafts(task))
                 craftTaskOwners.Remove(task);
         }
@@ -763,7 +1000,7 @@ namespace Oxide.Plugins
             {
                 if (shortName.Equals("lowgradefuel", StringComparison.OrdinalIgnoreCase) && IsFuelOven(oven))
                 {
-                    HandleQuestItemAcquired(player, "lowgradefuel", item.amount, "lowgradefuel");
+                    HandleQuestItemAcquiredForActiveQuest(player, "lowgradefuel", item.amount, "lowgradefuel");
                     return;
                 }
             }
@@ -771,7 +1008,7 @@ namespace Oxide.Plugins
             {
                 if (IsRoadLootContainer(lootContainer))
                 {
-                    HandleQuestItemAcquired(player, "scrap", item.amount, "scrap");
+                    HandleQuestItemAcquiredForActiveQuest(player, "scrap", item.amount, "scrap");
                 }
             }
             if (!TryGetActiveQuest(player, out var progress, out var quest))
@@ -828,101 +1065,122 @@ namespace Oxide.Plugins
                 return;
             UpdateInventoryTrackedProgress(player, progress, quest, requirementKey, amount);
         }
-        private void OnItemPickup(Item item, BasePlayer player)
+        private void OnDispenserGather(ResourceDispenser dispenser, BaseEntity entity, Item item)
         {
-            if (item?.info == null || player == null)
+            if (entity == null || dispenser == null || item == null || item.info == null)
+                return;
+            var player = entity.ToPlayer();
+            if (player == null)
                 return;
             if (!TryGetActiveQuest(player, out var progress, out var quest))
                 return;
-            if (!QuestUsesInventoryTracking(quest))
+            var shortName = item.info.shortname;
+            if (shortName.Equals("lowgradefuel", StringComparison.OrdinalIgnoreCase))
                 return;
-            var requirementKey = NormalizeRequirementKey(item.info.shortname);
-            if (requirementKey.Equals("cloth", StringComparison.OrdinalIgnoreCase))
+            if (shortName.Equals("cloth", StringComparison.OrdinalIgnoreCase))
+            {
+                HandleQuestItemAcquired(player, progress, quest, "cloth", item.amount, "cloth");
                 return;
-            if (!InventoryTrackedRequirementKeys.Contains(requirementKey))
-                return;
-            if (EventTrackedRequirementKeys.Contains(requirementKey))
-                return;
-            UpdateInventoryTrackedProgress(player, progress, quest, requirementKey, item.amount);
+            }
+            var normalizedKey = NormalizeRequirementKey(shortName);
+            HandleQuestItemAcquired(player, progress, quest, shortName, item.amount, normalizedKey);
+        }
+        private void OnCollectiblePickup(Item item, BasePlayer player, CollectibleEntity entity)
+        {
+            HandleHempCollectiblePickup(item, player, entity);
         }
         private void OnEntityBuilt(Planner planner, GameObject go)
         {
-            var entity = go.ToBaseEntity();
             var player = planner?.GetOwnerPlayer();
-            if (entity == null || player == null) return;
-            var shortName = entity.ShortPrefabName ?? string.Empty;
-            if (shortName.Equals("cupboard.tool.deployed", StringComparison.OrdinalIgnoreCase))
+            if (player == null || go == null)
+                return;
+            var entity = go.ToBaseEntity();
+            if (entity == null)
+                return;
+            var shortName = entity.ShortPrefabName;
+            if (string.IsNullOrEmpty(shortName))
+                return;
+            if (shortName.IndexOf("cupboard.tool", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                HandleQuestItemAcquired(player, "tool.cupboard", 1);
+                HandleQuestItemAcquiredForActiveQuest(player, "tool.cupboard", 1);
             }
-            else if (entity is BuildingBlock)
+            else if (shortName.IndexOf("building", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                HandleQuestItemAcquired(player, "building_block", 1);
+                HandleQuestItemAcquiredForActiveQuest(player, "building_block", 1);
             }
             else if (shortName.IndexOf("furnace", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                HandleQuestItemAcquired(player, "furnace.placed", 1);
+                HandleQuestItemAcquiredForActiveQuest(player, "furnace.placed", 1);
             }
-            else if (shortName.IndexOf("door.hinged", StringComparison.OrdinalIgnoreCase) >= 0)
+            else if (shortName.IndexOf("door", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 var normalizedDoor = NormalizeRequirementKey(shortName);
-                if (normalizedDoor == "door.hinged.wood" || normalizedDoor == "door.hinged.metal")
-                    HandleQuestItemAcquired(player, shortName, 1, normalizedDoor);
+                if (normalizedDoor.StartsWith("door.hinged", StringComparison.OrdinalIgnoreCase))
+                {
+                    HandleQuestItemAcquiredForActiveQuest(player, shortName, 1, normalizedDoor);
+                }
             }
-            else if (shortName.IndexOf("box.wooden", StringComparison.OrdinalIgnoreCase) >= 0)
+            else if (shortName.IndexOf("box", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                HandleQuestItemAcquired(player, shortName, 1, "box.wooden.placed");
+                HandleQuestItemAcquiredForActiveQuest(player, shortName, 1, "box.wooden.placed");
             }
-            else if (shortName.IndexOf("lock.key", StringComparison.OrdinalIgnoreCase) >= 0)
+            else if (shortName.IndexOf("key", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                HandleQuestItemAcquired(player, "lock.key", 1);
+                HandleQuestItemAcquiredForActiveQuest(player, "lock.key", 1);
             }
         }
-        private void OnCupboardAuthorize(BuildingPrivlidge privilege, BasePlayer player)
+        private void OnPlayerInput(BasePlayer player, InputState input)
         {
-            if (privilege == null || player == null) return;
-            HandleQuestItemAcquired(player, "tc_auth", 1);
+            if (player == null || input == null)
+                return;
+            if (input.WasJustPressed(BUTTON.USE))
+            {
+                HandleQuestItemAcquiredForActiveQuest(player, "tc_auth", 1);
+            }
         }
-        private void OnEntityDeath(BaseCombatEntity entity, HitInfo info)
+        private void OnEntityKill(BaseNetworkable entity)
         {
-            if (entity == null || info == null) return;
-            if (entity is BaseCorpse || entity is LootableCorpse) return;
-            var player = info.InitiatorPlayer;
-            if (player == null) return;
-            var shortName = entity.ShortPrefabName ?? string.Empty;
+            if (entity == null)
+                return;
+            if (!(entity is BaseCombatEntity combatEntity))
+                return;
+            var player = combatEntity.lastAttacker as BasePlayer;
+            if (player == null)
+                return;
+            var shortName = combatEntity.ShortPrefabName ?? string.Empty;
             if (shortName.IndexOf("boar", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                HandleQuestItemAcquired(player, "boar.kill", 1);
+                HandleQuestItemAcquiredForActiveQuest(player, "boar.kill", 1);
             }
             else if (shortName.IndexOf("chicken", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                HandleQuestItemAcquired(player, "chicken.kill", 1);
+                HandleQuestItemAcquiredForActiveQuest(player, "chicken.kill", 1);
             }
             else if (shortName.IndexOf("stag", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                HandleQuestItemAcquired(player, "stag.kill", 1);
+                HandleQuestItemAcquiredForActiveQuest(player, "stag.kill", 1);
             }
             else if (shortName.IndexOf("wolf", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                HandleQuestItemAcquired(player, "wolf.kill", 1);
+                HandleQuestItemAcquiredForActiveQuest(player, "wolf.kill", 1);
             }
             else if (shortName.IndexOf("polarbear", StringComparison.OrdinalIgnoreCase) >= 0
                      || (shortName.IndexOf("polar", StringComparison.OrdinalIgnoreCase) >= 0
                          && shortName.IndexOf("bear", StringComparison.OrdinalIgnoreCase) >= 0))
             {
-                HandleQuestItemAcquired(player, "polarbear.kill", 1);
+                HandleQuestItemAcquiredForActiveQuest(player, "polarbear.kill", 1);
             }
             else if (shortName.IndexOf("bear", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                HandleQuestItemAcquired(player, "bear.kill", 1);
+                HandleQuestItemAcquiredForActiveQuest(player, "bear.kill", 1);
             }
             else if (shortName.IndexOf("tiger", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                HandleQuestItemAcquired(player, "tiger.kill", 1);
+                HandleQuestItemAcquiredForActiveQuest(player, "tiger.kill", 1);
             }
-            else if (IsRoadBarrel(entity))
+            else if (IsRoadBarrel(entity as BaseCombatEntity))
             {
-                HandleQuestItemAcquired(player, "road.barrel", 1);
+                HandleQuestItemAcquiredForActiveQuest(player, "road.barrel", 1);
             }
         }
         private void OnLootEntity(BasePlayer player, BaseEntity entity)
@@ -934,13 +1192,13 @@ namespace Oxide.Plugins
                 return;
             if (IsRoadsideCrate(lootContainer))
             {
-                HandleQuestItemAcquired(player, "road.crate", 1);
+                HandleQuestItemAcquiredForActiveQuest(player, "road.crate", 1);
             }
         }
         private void OnRecyclerToggle(Recycler recycler, BasePlayer player)
         {
             if (recycler == null || player == null) return;
-            HandleQuestItemAcquired(player, "recycler_use", 1);
+            HandleQuestItemAcquiredForActiveQuest(player, "recycler_use", 1);
         }
         private void HandleQuestItemAcquired(BasePlayer player, QuestProgress progress, QuestDefinition quest, string shortName, int amount, string requirementKeyOverride = null)
         {
@@ -956,7 +1214,7 @@ namespace Oxide.Plugins
             );
             EvaluateQuestProgressFulfillment(player, progress, quest);
         }
-        private void HandleQuestItemAcquired(BasePlayer player, string shortName, int amount, string requirementKeyOverride = null)
+        private void HandleQuestItemAcquiredForActiveQuest(BasePlayer player, string shortName, int amount, string requirementKeyOverride = null)
         {
             if (!TryGetActiveQuest(player, out var progress, out var quest))
                 return;
@@ -989,214 +1247,111 @@ namespace Oxide.Plugins
             }
             var delta = Mathf.Max(0, currentAmount - baseline);
             var applied = Mathf.Min(delta, allowedDelta);
-            if (!progress.Progress.ContainsKey(requirementKey))
-                progress.Progress[requirementKey] = 0;
-            progress.Progress[requirementKey] = Mathf.Min(
-                progress.Progress[requirementKey] + applied,
-                quest.Requirements[requirementKey]
-            );
-            progress.InventoryBaseline[requirementKey] = currentAmount;
+            progress.Progress[requirementKey] = applied;
             EvaluateQuestProgressFulfillment(player, progress, quest);
         }
-        private void InitializeInventoryBaseline(BasePlayer player, QuestProgress progress, QuestDefinition quest)
+        // =========================
+        // QUEST LOGIC
+        // =========================
+        private void TryFinishQuest(BasePlayer player, QuestProgress progress, QuestDefinition quest)
         {
-            if (player == null || quest == null || !QuestUsesInventoryTracking(quest))
-                return;
-            if (progress.InventoryBaseline == null)
-                progress.InventoryBaseline = new Dictionary<string, int>();
-            foreach (var req in quest.Requirements)
+            progress.Completed = true;
+            progress.RewardPending = true;
+            SavePlayerData();
+            if (!questUiVisible.Contains(player.userID))
             {
-                var normalizedKey = NormalizeRequirementKey(req.Key);
-                if (!InventoryTrackedRequirementKeys.Contains(normalizedKey))
-                    continue;
-                if (progress.InventoryBaseline.ContainsKey(req.Key))
-                    continue;
-                progress.InventoryBaseline[req.Key] = GetItemAmount(player, req.Key);
+                DrawQuestUi(player, progress, quest);
             }
+            OnQuestCompleted(player, quest);
         }
         private bool HasMetAllRequirements(QuestProgress progress, QuestDefinition quest)
         {
             foreach (var req in quest.Requirements)
             {
-                if (!progress.Progress.TryGetValue(req.Key, out var current))
-                    return false;
-                if (current < req.Value)
+                var required = req.Value;
+                var current = progress.Progress.TryGetValue(req.Key, out var v) ? v : 0;
+                if (current < required)
                     return false;
             }
             return true;
         }
-        private int GetItemAmount(BasePlayer player, string shortName)
+        private void GiveQuestRewards(BasePlayer player, QuestDefinition quest)
         {
-            if (player?.inventory == null) return 0;
-            var definition = FindItemDefinitionWithFallback(shortName);
-            if (definition == null) return 0;
-            int total = 0;
-            foreach (var item in EnumerateInventoryItems(player.inventory))
-            {
-                if (item?.info == null)
-                    continue;
-                if (item.info.itemid == definition.itemid)
-                    total += item.amount;
-            }
-            return total;
-        }
-        private IEnumerable<Item> EnumerateInventoryItems(PlayerInventory inventory)
-        {
-            if (inventory?.containerMain != null)
-            {
-                foreach (var item in inventory.containerMain.itemList)
-                    yield return item;
-            }
-            if (inventory?.containerBelt != null)
-            {
-                foreach (var item in inventory.containerBelt.itemList)
-                    yield return item;
-            }
-            if (inventory?.containerWear != null)
-            {
-                foreach (var item in inventory.containerWear.itemList)
-                    yield return item;
-            }
-        }
-        // =========================
-        // REWARD GATING
-        // =========================
-        private void TryFinishQuest(BasePlayer player, QuestProgress progress, QuestDefinition quest)
-        {
-            if (rewardDelayPending.Contains(player.userID))
-                return;
-            if (!HasSpaceForRewards(player, quest))
-            {
-                progress.RewardPending = true;
-                SavePlayerData();
-                SendReply(player, Prefix + InvFullMsg);
-                return; // 🚫 NO UI, NO REDRAW
-            }
-            progress.RewardPending = true;
-            SavePlayerData();
-            rewardDelayPending.Add(player.userID);
-            timer.Once(RewardDelaySeconds, () =>
-            {
-                rewardDelayPending.Remove(player.userID);
-                if (player == null || !player.IsConnected)
-                    return;
-                if (!HasSpaceForRewards(player, quest))
-                {
-                    SendReply(player, Prefix + InvFullMsg);
-                    progress.RewardPending = true;
-                    SavePlayerData();
-                    return;
-                }
-                GiveRewards(player, quest);
-                bool hasNextQuest = quests.ContainsKey(progress.QuestId + 1);
-                if (hasNextQuest)
-                {
-                    progress.QuestId++;
-                    progress.Progress = new Dictionary<string, int>();
-                    progress.InventoryBaseline = new Dictionary<string, int>();
-                    progress.Completed = false;
-                    progress.RewardPending = false;
-                    SavePlayerData();
-                    SendReply(player, Prefix + $"Next quest unlocked: {quests[progress.QuestId].Title}");
-                    InitializeInventoryBaseline(player, progress, quests[progress.QuestId]);
-                }
-                else
-                {
-                    progress.Completed = true;
-                    progress.RewardPending = false;
-                    if (quest.ChainKey == StarterChainKey)
-                    {
-                        progress.StarterCompleted = true;
-                    }
-                    SavePlayerData();
-                    if (quest.CompletionAction != null)
-                    {
-                        quest.CompletionAction(player);
-                    }
-                    if (!string.IsNullOrEmpty(quest.CompletionMessage))
-                    {
-                        SendReply(player, quest.CompletionMessage);
-                    }
-                    else if (quest.ChainKey == StarterChainKey)
-                    {
-                        SendReply(player, BuildStarterCompletionMessage());
-                    }
-                }
-                if (questUiVisible.Contains(player.userID))
-                {
-                    CuiHelper.DestroyUi(player, QuestHeader);
-                    CuiHelper.DestroyUi(player, QuestLore);
-                    CuiHelper.DestroyUi(player, QuestGoals);
-                }
-                PlayQuestCompleteSound(player);
-                timer.Once(UiSwapDelay, () =>
-                {
-                    if (player == null || !player.IsConnected) return;
-                    CuiHelper.DestroyUi(player, QuestCompleteRoot);
-                    questCompleteVisible.Remove(player.userID);
-                    DrawQuestCompleteUI(player, quest);
-                    questCompleteVisible.Add(player.userID);
-                    if (hasNextQuest)
-                    {
-                        timer.Once(UiSwapDelay, () =>
-                        {
-                            if (player == null || !player.IsConnected) return;
-                            CuiHelper.DestroyUi(player, QuestCompleteRoot);
-                            questCompleteVisible.Remove(player.userID);
-                            DrawUI(player);
-                            questUiVisible.Add(player.userID);
-                        });
-                    }
-                    else
-                    {
-                        timer.Once(UiSwapDelay, () =>
-                        {
-                            if (player == null || !player.IsConnected) return;
-                            CuiHelper.DestroyUi(player, QuestCompleteRoot);
-                            questCompleteVisible.Remove(player.userID);
-                            CuiHelper.DestroyUi(player, UiRoot);
-                            questUiVisible.Remove(player.userID);
-                        });
-                    }
-                });
-            });
-        }
-        [ChatCommand("reward")]
-        private void CmdReward(BasePlayer player, string cmd, string[] args)
-        {
-            if (player == null) return;
+            if (player == null || quest == null) return;
             var progress = GetProgress(player);
-            if (!progress.RewardPending) return;
-            TryFinishQuest(player, progress, quests[progress.QuestId]);
-        }
-        private void GiveRewards(BasePlayer player, QuestDefinition quest)
-        {
+            if (!progress.RewardPending)
+                return;
+            if (!CanPlayerReceiveRewards(player, quest.Rewards))
+            {
+                SendReply(player, Prefix + InvFullMsg);
+                return;
+            }
             foreach (var reward in quest.Rewards)
             {
-                var definition = FindItemDefinitionWithFallback(reward.ShortName);
-                if (definition == null)
-                {
-                    PrintWarning($"Quest reward item not found: {reward.ShortName}");
+                GiveRewardItem(player, reward.ShortName, reward.Amount);
+            }
+            progress.Completed = true;
+            progress.RewardPending = false;
+            SavePlayerData();
+        }
+        private void GiveRewardItem(BasePlayer player, string shortName, int amount)
+        {
+            if (player == null || amount <= 0 || string.IsNullOrEmpty(shortName))
+                return;
+            var def = FindItemDefinitionWithFallback(shortName);
+            if (def == null)
+                return;
+            var item = ItemManager.Create(def, amount);
+            if (item == null)
+                return;
+            if (!player.inventory.GiveItem(item))
+            {
+                item.Remove();
+                SendReply(player, Prefix + InvFullMsg);
+            }
+        }
+        // =========================
+        // REWARD CHECKING
+        // =========================
+        private bool CanPlayerReceiveRewards(BasePlayer player, List<QuestReward> rewards)
+        {
+            if (player == null || rewards == null || rewards.Count == 0)
+                return true;
+            int neededSlots = 0;
+            var container = player.inventory.containerMain;
+            foreach (var reward in rewards)
+            {
+                var def = FindItemDefinitionWithFallback(reward.ShortName);
+                if (def == null)
                     continue;
-                }
-                var item = ItemManager.Create(definition, reward.Amount);
-                if (item != null)
-                    player.inventory.GiveItem(item);
+                neededSlots += GetRequiredSlots(def, reward.Amount);
             }
-        }
-        private bool HasSpaceForRewards(BasePlayer player, QuestDefinition quest)
-        {
-            if (player == null || player.inventory == null)
-                return false;
-            var itemCount = 0;
-            foreach (var reward in quest.Rewards)
+            int freeSlots = GetFreeSlots(container);
+            if (freeSlots >= neededSlots)
+                return true;
+            foreach (var reward in rewards)
             {
-                if (ItemManager.FindItemDefinition(reward.ShortName) != null)
-                {
-                    itemCount++;
-                }
+                var def = FindItemDefinitionWithFallback(reward.ShortName);
+                if (def == null)
+                    continue;
+                int needed = reward.Amount;
+                int remaining = GetRemainingStackSlots(container, def, needed);
+                if (remaining > 0)
+                    return false;
             }
-            return player.inventory.containerMain.capacity - player.inventory.containerMain.itemList.Count >= itemCount;
+            return true;
+        }
+        private int GetFreeSlots(ItemContainer container)
+        {
+            if (container == null)
+                return 0;
+            int freeSlots = 0;
+            foreach (var slot in container.itemList)
+            {
+                if (slot == null)
+                    freeSlots++;
+            }
+            return freeSlots;
         }
         private int GetRequiredSlots(ItemDefinition def, int amount)
         {
@@ -1224,375 +1379,234 @@ namespace Oxide.Plugins
                 if (remaining <= 0)
                     return 0;
             }
-            int emptySlots = container.capacity - container.itemList.Count;
-            if (emptySlots > 0)
-            {
-                int slotCapacity = emptySlots * maxStack;
-                remaining = Math.Max(0, remaining - slotCapacity);
-            }
             return remaining;
         }
-        private void PlayQuestCompleteSound(BasePlayer player)
+        // =========================
+        // INVENTORY TRACKING
+        // =========================
+        private int GetItemAmount(BasePlayer player, string shortName)
         {
-            Effect.server.Run(
-                "assets/prefabs/deployable/research table/effects/research-success.prefab",
-                player.transform.position
-            );
-        }
-        // =========================
-        // QUEST COMPLETE BUTTON
-        // =========================
-        [ConsoleCommand("quests.complete.next")]
-        private void CmdQuestCompleteNext(ConsoleSystem.Arg arg)
-        {
-            var player = arg.Player();
-            if (player == null) return;
-            CuiHelper.DestroyUi(player, QuestCompleteRoot);
-            questCompleteVisible.Remove(player.userID);
-            var progress = GetProgress(player);
-            if (progress.Completed && quests.ContainsKey(progress.QuestId + 1))
+            if (player?.inventory == null) return 0;
+            var definition = FindItemDefinitionWithFallback(shortName);
+            if (definition == null) return 0;
+            int total = 0;
+            var containers = new[]
             {
-                progress.QuestId++;
-                progress.Progress = new Dictionary<string, int>();
-                progress.Completed = false;
-                progress.RewardPending = false;
-                SavePlayerData();
-            }
-            if (quests.ContainsKey(progress.QuestId) && !progress.Completed)
+                player.inventory.containerMain,
+                player.inventory.containerBelt,
+                player.inventory.containerWear
+            };
+            foreach (var container in containers)
             {
-                DrawUI(player);
-                questUiVisible.Add(player.userID);
-                return;
-            }
-            SendReply(player,
-                Prefix + "Starting quests complete! Do /quest to further your adventures!");
-        }
-        // =========================
-        // COMMANDS
-        // =========================
-        [ChatCommand("quest")]
-        private void CmdQuest(BasePlayer player, string cmd, string[] args)
-        {
-            if (player == null) return;
-            var progress = GetProgress(player);
-            if (!progress.Started)
-            {
-                progress.Started = true;
-                progress.InventoryBaseline = new Dictionary<string, int>();
-                SavePlayerData();
-            }
-            if (quests.ContainsKey(progress.QuestId))
-            {
-                InitializeInventoryBaseline(player, progress, quests[progress.QuestId]);
-            }
-            if (args != null && args.Length > 0)
-            {
-                if (!progress.StarterCompleted)
+                if (container == null) continue;
+                foreach (var item in container.itemList)
                 {
-                    SendReply(player, Prefix + "Complete the starter quest before starting quest chains.");
-                    return;
+                    if (item?.info == null)
+                        continue;
+                    if (item.info.itemid == definition.itemid)
+                        total += item.amount;
                 }
-                if (progress.RewardPending)
-                {
-                    SendReply(player, Prefix + "Claim your pending reward before starting a new quest chain.");
-                    return;
-                }
-                if (TryGetActiveQuest(player, out _, out _))
-                {
-                    SendReply(player, Prefix + "Finish your current quest before starting a new quest chain.");
-                    return;
-                }
-                var input = string.Join(" ", args).Trim();
-                if (TryStartQuestChain(player, progress, input))
-                {
-                    return;
-                }
-                SendReply(player, Prefix + DevPlaceholderMsg);
-                return;
             }
-            if (questCompleteVisible.Contains(player.userID))
-            {
-                CuiHelper.DestroyUi(player, QuestCompleteRoot);
-                questCompleteVisible.Remove(player.userID);
-                return;
-            }
-            if (questUiVisible.Contains(player.userID))
-            {
-                CuiHelper.DestroyUi(player, UiRoot);
-                questUiVisible.Remove(player.userID);
-                return;
-            }
-            if (progress.Completed)
-            {
-                SendReply(player, BuildStarterCompletionMessage());
-                return;
-            }
-            DrawUI(player);
-            questUiVisible.Add(player.userID);
+            return total;
         }
-        private bool TryStartQuestChain(BasePlayer player, QuestProgress progress, string input)
+        private void InitializeInventoryBaseline(BasePlayer player, QuestProgress progress, QuestDefinition quest)
         {
-            if (player == null || progress == null || string.IsNullOrWhiteSpace(input))
-            {
-                return false;
-            }
-            var normalized = input.Trim().Replace(" ", string.Empty);
-            var chainQuest = quests.Values
-                .Where(quest => !string.IsNullOrEmpty(quest.ChainKey))
-                .Where(quest => quest.ChainKey.Replace(" ", string.Empty)
-                    .Equals(normalized, StringComparison.OrdinalIgnoreCase))
-                .OrderBy(quest => quest.Id)
-                .FirstOrDefault();
-            if (chainQuest == null)
-            {
-                return false;
-            }
-            StartQuestChain(player, progress, chainQuest.Id);
-            return true;
-        }
-        private void StartQuestChain(BasePlayer player, QuestProgress progress, int questId)
-        {
-            if (!quests.ContainsKey(questId))
-            {
-                SendReply(player, Prefix + "That quest chain is not available yet.");
+            if (player == null || progress == null || quest == null)
                 return;
-            }
-            progress.QuestId = questId;
-            progress.Progress = new Dictionary<string, int>();
-            progress.InventoryBaseline = new Dictionary<string, int>();
-            progress.Completed = false;
-            progress.RewardPending = false;
-            progress.Started = true;
-            SavePlayerData();
-            CuiHelper.DestroyUi(player, UiRoot);
-            questUiVisible.Remove(player.userID);
-            InitializeInventoryBaseline(player, progress, quests[progress.QuestId]);
-            DrawUI(player);
-            questUiVisible.Add(player.userID);
-        }
-        // =========================
-        // ADMIN COMMANDS
-        // =========================
-        [ChatCommand("questreset")]
-        private void CmdQuestReset(BasePlayer player, string cmd, string[] args)
-        {
-            if (!IsAdmin(player))
-            {
-                SendReply(player, Prefix + "You are not an admin.");
-                return;
-            }
-            if (args.Length == 0)
-            {
-                var progress = GetProgress(player);
-                ResetQuest(player, progress.QuestId);
-                SendReply(player, Prefix + $"Reset quest {progress.QuestId} for {player.displayName}.");
-                return;
-            }
-            var target = ResolvePlayerTarget(player, args.Length > 1 ? args[1] : args[0]);
-            if (target == null)
-            {
-                SendReply(player, Prefix + "Player not found.");
-                return;
-            }
-            int targetQuest;
-            if (!int.TryParse(args[0], out targetQuest))
-            {
-                SendReply(player, Prefix + "Usage: /questreset <questId> [player name|steamId|me]");
-                return;
-            }
-            ResetQuest(target, targetQuest);
-            SendReply(player, Prefix + $"Reset quest {targetQuest} for {target.displayName}.");
-        }
-        private void ResetQuest(BasePlayer target, int questId)
-        {
-            if (!quests.ContainsKey(questId))
-            {
-                SendReply(target, Prefix + $"Quest {questId} not found.");
-                return;
-            }
-            var progress = GetProgress(target);
-            progress.QuestId = questId;
-            progress.Progress = new Dictionary<string, int>();
-            progress.InventoryBaseline = new Dictionary<string, int>();
-            progress.Completed = false;
-            progress.RewardPending = false;
-            progress.Started = true;
-            SavePlayerData();
-            InitializeInventoryBaseline(target, progress, quests[progress.QuestId]);
-            if (questUiVisible.Contains(target.userID))
-            {
-                CuiHelper.DestroyUi(target, UiRoot);
-                questUiVisible.Remove(target.userID);
-                DrawUI(target);
-                questUiVisible.Add(target.userID);
-            }
-        }
-        [ChatCommand("questcomplete")]
-        private void CmdQuestComplete(BasePlayer player, string cmd, string[] args)
-        {
-            if (!IsAdmin(player))
-            {
-                SendReply(player, Prefix + "You are not an admin.");
-                return;
-            }
-            if (args.Length == 0)
-            {
-                var progress = GetProgress(player);
-                ForceCompleteQuest(player, progress.QuestId);
-                SendReply(player, Prefix + $"Completed quest {progress.QuestId} for {player.displayName}.");
-                return;
-            }
-            var target = ResolvePlayerTarget(player, args.Length > 1 ? args[1] : args[0]);
-            if (target == null)
-            {
-                SendReply(player, Prefix + "Player not found.");
-                return;
-            }
-            int targetQuest;
-            if (!int.TryParse(args[0], out targetQuest))
-            {
-                SendReply(player, Prefix + "Usage: /questcomplete <questId> [player name|steamId|me]");
-                return;
-            }
-            ForceCompleteQuest(target, targetQuest);
-            SendReply(player, Prefix + $"Completed quest {targetQuest} for {target.displayName}.");
-        }
-        private void ForceCompleteQuest(BasePlayer target, int questId)
-        {
-            if (!quests.TryGetValue(questId, out var quest))
-            {
-                SendReply(target, Prefix + $"Quest {questId} not found.");
-                return;
-            }
-            questCompleteVisible.Remove(target.userID);
-            var progress = GetProgress(target);
-            progress.QuestId = quest.Id;
-            progress.Progress = new Dictionary<string, int>();
-            progress.InventoryBaseline = new Dictionary<string, int>();
-            progress.Completed = false;
-            progress.RewardPending = false;
-            progress.Started = true;
             foreach (var req in quest.Requirements)
             {
-                progress.Progress[req.Key] = req.Value;
+                var requirementKey = NormalizeRequirementKey(req.Key);
+                if (!InventoryTrackedRequirementKeys.Contains(requirementKey))
+                    continue;
+                if (!progress.InventoryBaseline.ContainsKey(requirementKey))
+                {
+                    progress.InventoryBaseline[requirementKey] = GetItemAmount(player, requirementKey);
+                }
             }
-            TryFinishQuest(target, progress, quest);
         }
         // =========================
-        // UI
+        // QUEST EXPANSIONS
         // =========================
-        private void DrawUI(BasePlayer player)
+        private void RegisterQuestFromExpansion(string chainKey, int questId, object questObj)
         {
-            var progress = GetProgress(player);
-            if (!quests.TryGetValue(progress.QuestId, out var quest))
+            if (questObj == null) return;
+            QuestDefinition quest = questObj as QuestDefinition;
+            if (quest == null)
             {
-                SendReply(player, Prefix + DevPlaceholderMsg);
-                return;
+                var dict = questObj as Dictionary<string, object>;
+                if (dict == null)
+                {
+                    Puts($"[QuestsCore] Unable to parse quest {questId} from chain {chainKey}: invalid format.");
+                    return;
+                }
+                quest = ParseQuestDefinitionFromDictionary(questId, dict);
+                if (quest == null)
+                {
+                    Puts($"[QuestsCore] Unable to parse quest {questId} from chain {chainKey}: invalid format.");
+                    return;
+                }
             }
-            InitializeInventoryBaseline(player, progress, quest);
-            if (HasMetAllRequirements(progress, quest))
-            {
-                TryFinishQuest(player, progress, quest);
-                return;
-            }
-            DrawQuestUi(player, progress, quest);
+            quest.Id = questId;
+            quest.ChainKey = chainKey;
+            quests[questId] = quest;
+            Puts($"[QuestsCore] Loaded quest {questId} from chain {chainKey}.");
         }
-        private void DrawQuestUi(BasePlayer player, QuestProgress progress, QuestDefinition quest)
+        private QuestDefinition ParseQuestDefinitionFromDictionary(int questId, Dictionary<string, object> dict)
         {
-            var lines = BuildDescriptionLines(quest);
-            var c = new CuiElementContainer();
-            if (!questUiVisible.Contains(player.userID))
+            var quest = new QuestDefinition();
+            quest.Id = questId;
+            if (dict.TryGetValue("Title", out var titleObj))
             {
-                CuiHelper.DestroyUi(player, UiRoot);
-                c.Add(new CuiPanel
+                quest.Title = titleObj as string;
+            }
+            if (dict.TryGetValue("Description", out var descObj))
+            {
+                quest.Description = descObj as string;
+            }
+            if (dict.TryGetValue("Requirements", out var reqObj))
+            {
+                quest.Requirements = ParseRequirements(reqObj);
+            }
+            if (dict.TryGetValue("Rewards", out var rewardsObj))
+            {
+                quest.Rewards = ParseRewards(rewardsObj);
+            }
+            if (quest.Requirements == null)
+            {
+                quest.Requirements = new Dictionary<string, int>();
+            }
+            if (quest.Rewards == null)
+            {
+                quest.Rewards = new List<QuestReward>();
+            }
+            return quest;
+        }
+        private Dictionary<string, int> ParseRequirements(object obj)
+        {
+            var dict = obj as Dictionary<string, object>;
+            if (dict == null)
+            {
+                var fallback = obj as Dictionary<string, int>;
+                if (fallback != null)
                 {
-                    Image = { Color = "0 0 0 0" },
-                    RectTransform = { AnchorMin = QuestContainerAnchorMin, AnchorMax = QuestContainerAnchorMax }
-                }, "Hud", UiRoot);
-                c.Add(new CuiElement
+                    return fallback;
+                }
+                return null;
+            }
+            var requirements = new Dictionary<string, int>();
+            foreach (var kvp in dict)
+            {
+                if (kvp.Value is int intVal)
                 {
-                    Name = $"{UiRoot}.Background",
-                    Parent = UiRoot,
-                    Components =
+                    requirements[kvp.Key] = intVal;
+                }
+                else if (kvp.Value is long longVal)
+                {
+                    requirements[kvp.Key] = (int)longVal;
+                }
+                else if (kvp.Value is float floatVal)
+                {
+                    requirements[kvp.Key] = Mathf.RoundToInt(floatVal);
+                }
+                else if (kvp.Value is double doubleVal)
+                {
+                    requirements[kvp.Key] = (int)Math.Round(doubleVal);
+                }
+            }
+            return requirements;
+        }
+        private List<QuestReward> ParseRewards(object obj)
+        {
+            var list = obj as List<object>;
+            if (list == null)
+            {
+                var fallback = obj as List<QuestReward>;
+                if (fallback != null)
+                {
+                    return fallback;
+                }
+                return null;
+            }
+            var rewards = new List<QuestReward>();
+            foreach (var rewardObj in list)
+            {
+                var dict = rewardObj as Dictionary<string, object>;
+                if (dict == null)
+                    continue;
+                var reward = new QuestReward();
+                if (dict.TryGetValue("ShortName", out var shortNameObj))
+                {
+                    reward.ShortName = shortNameObj as string;
+                }
+                if (dict.TryGetValue("Amount", out var amountObj))
+                {
+                    if (amountObj is int intVal)
                     {
-                        new CuiRawImageComponent { Url = QuestBackgroundUrl, Color = "1 1 1 0.70" },
-                        new CuiRectTransformComponent { AnchorMin = "0 0", AnchorMax = "1 1" }
+                        reward.Amount = intVal;
                     }
-                });
-            }
-            else
-            {
-                CuiHelper.DestroyUi(player, QuestHeader);
-                CuiHelper.DestroyUi(player, QuestLore);
-                CuiHelper.DestroyUi(player, QuestGoals);
-            }
-            c.Add(new CuiLabel
-            {
-                Text = { Text = quest.Title, FontSize = QuestHeaderFontSize, Align = TextAnchor.MiddleCenter, Color = "0.97 0.93 0.86 1" },
-                RectTransform = { AnchorMin = "0 0.76", AnchorMax = "1 1.00" }
-            }, UiRoot, QuestHeader);
-            c.Add(new CuiLabel
-            {
-                Text = { Text = string.Join("\n", lines), FontSize = QuestLoreFontSize, Align = TextAnchor.MiddleCenter, Color = "0.23 0.18 0.12 1" },
-                RectTransform = { AnchorMin = "0.05 0.36", AnchorMax = "0.95 0.76" }
-            }, UiRoot, QuestLore);
-            c.Add(new CuiLabel
-            {
-                Text = { Text = BuildGoalText(progress, quest), FontSize = QuestGoalsFontSize, Align = TextAnchor.MiddleCenter, Color = "0.23 0.18 0.12 1" },
-                RectTransform = { AnchorMin = "0.05 0.10", AnchorMax = "0.95 0.35" }
-            }, UiRoot, QuestGoals);
-            CuiHelper.AddUi(player, c);
-        }
-        // =========================
-        // UI (QUEST COMPLETE)
-        // =========================
-        private void DrawQuestCompleteUI(BasePlayer player, QuestDefinition completedQuest)
-        {
-            CuiHelper.DestroyUi(player, QuestCompleteRoot);
-            var c = new CuiElementContainer();
-            c.Add(new CuiPanel
-            {
-                Image = { Color = "0 0 0 0" },
-                RectTransform = { AnchorMin = QuestContainerAnchorMin, AnchorMax = QuestContainerAnchorMax }
-            }, "Hud", QuestCompleteRoot);
-            if (!questUiVisible.Contains(player.userID))
-            {
-                c.Add(new CuiElement
-                {
-                    Name = $"{QuestCompleteRoot}.Background",
-                    Parent = QuestCompleteRoot,
-                    Components =
+                    else if (amountObj is long longVal)
                     {
-                        new CuiRawImageComponent { Url = QuestBackgroundUrl, Color = "1 1 1 0.70" },
-                        new CuiRectTransformComponent { AnchorMin = "0 0", AnchorMax = "1 1" }
+                        reward.Amount = (int)longVal;
                     }
-                });
+                    else if (amountObj is float floatVal)
+                    {
+                        reward.Amount = Mathf.RoundToInt(floatVal);
+                    }
+                    else if (amountObj is double doubleVal)
+                    {
+                        reward.Amount = (int)Math.Round(doubleVal);
+                    }
+                }
+                rewards.Add(reward);
             }
-            c.Add(new CuiLabel
-            {
-                Text = { Text = "QUEST COMPLETE", FontSize = QuestHeaderFontSize, Align = TextAnchor.MiddleCenter, Color = "0.97 0.93 0.86 1" },
-                RectTransform = { AnchorMin = "0 0.76", AnchorMax = "1 1.00" }
-            }, QuestCompleteRoot, QuestCompleteTop);
-            c.Add(new CuiLabel
-            {
-                Text = { Text = completedQuest.Title, FontSize = QuestLoreFontSize, Align = TextAnchor.MiddleCenter, Color = "0.23 0.18 0.12 1" },
-                RectTransform = { AnchorMin = "0.05 0.40", AnchorMax = "0.95 0.80" }
-            }, QuestCompleteRoot, QuestCompleteParchment);
-            c.Add(new CuiLabel
-            {
-                Text = { Text = "Quest Complete", FontSize = QuestGoalsFontSize, Align = TextAnchor.MiddleCenter, Color = "0.23 0.18 0.12 1" },
-                RectTransform = { AnchorMin = "0.05 0.10", AnchorMax = "0.95 0.35" }
-            }, QuestCompleteRoot, QuestCompleteBottom);
-            CuiHelper.AddUi(player, c);
+            return rewards;
         }
         // =========================
-        // HELPERS
+        // UTILITIES
         // =========================
+        private BasePlayer ResolvePlayerTarget(BasePlayer caller, string targetArg)
+        {
+            if (string.IsNullOrEmpty(targetArg) || targetArg.Equals("me", StringComparison.OrdinalIgnoreCase))
+                return caller;
+            if (ulong.TryParse(targetArg, out var userId))
+                return BasePlayer.FindAwakeOrSleeping(userId.ToString());
+            foreach (var active in BasePlayer.activePlayerList)
+            {
+                if (active.displayName.IndexOf(targetArg, StringComparison.OrdinalIgnoreCase) >= 0)
+                    return active;
+            }
+            foreach (var sleeper in BasePlayer.sleepingPlayerList)
+            {
+                if (sleeper.displayName.IndexOf(targetArg, StringComparison.OrdinalIgnoreCase) >= 0)
+                    return sleeper;
+            }
+            return null;
+        }
         private string BuildStarterCompletionMessage()
         {
             return "<size=18><color=#D87C2A><b>Starter quest complete!</b></color></size>\n" +
                    "<color=#FFFFFF>New quest chains unlocked! Start one with <b>/quest NAME</b> when ready.</color>\n" +
                    "<color=#AAAAAA>The questing system is in a early dev stage and many quest chains may not be available yet! Leave me feedback in Discord #bug-reports.</color>";
+        }
+        private List<string> WrapText(string text, int maxChars)
+        {
+            var words = text.Split(' ');
+            var lines = new List<string>();
+            var current = new StringBuilder();
+            foreach (var word in words)
+            {
+                if (current.Length + word.Length + 1 > maxChars)
+                {
+                    lines.Add(current.ToString());
+                    current.Clear();
+                }
+                if (current.Length > 0)
+                    current.Append(" ");
+                current.Append(word);
+            }
+            if (current.Length > 0)
+                lines.Add(current.ToString());
+            return lines;
         }
         private List<string> BuildDescriptionLines(QuestDefinition quest)
         {
@@ -1838,44 +1852,6 @@ namespace Oxide.Plugins
                 shown++;
             }
             return sb.ToString();
-        }
-        private BasePlayer ResolvePlayerTarget(BasePlayer caller, string targetArg)
-        {
-            if (string.IsNullOrEmpty(targetArg) || targetArg.Equals("me", StringComparison.OrdinalIgnoreCase))
-                return caller;
-            if (ulong.TryParse(targetArg, out var userId))
-                return BasePlayer.FindAwakeOrSleeping(userId.ToString());
-            foreach (var active in BasePlayer.activePlayerList)
-            {
-                if (active.displayName.IndexOf(targetArg, StringComparison.OrdinalIgnoreCase) >= 0)
-                    return active;
-            }
-            foreach (var sleeper in BasePlayer.sleepingPlayerList)
-            {
-                if (sleeper.displayName.IndexOf(targetArg, StringComparison.OrdinalIgnoreCase) >= 0)
-                    return sleeper;
-            }
-            return null;
-        }
-        private List<string> WrapText(string text, int maxChars)
-        {
-            var words = text.Split(' ');
-            var lines = new List<string>();
-            var current = new StringBuilder();
-            foreach (var word in words)
-            {
-                if (current.Length + word.Length + 1 > maxChars)
-                {
-                    lines.Add(current.ToString());
-                    current.Clear();
-                }
-                if (current.Length > 0)
-                    current.Append(" ");
-                current.Append(word);
-            }
-            if (current.Length > 0)
-                lines.Add(current.ToString());
-            return lines;
         }
         private BasePlayer GetCraftingPlayer(ItemCraftTask task, Item item)
         {
@@ -2126,6 +2102,21 @@ namespace Oxide.Plugins
                     return candidate;
                 if (name.IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0)
                     return candidate;
+            }
+            return null;
+        }
+    }
+
+    public static class LootContainerExtensions
+    {
+        public static BasePlayer OwnerPlayer(this LootContainer lootContainer)
+        {
+            if (lootContainer == null)
+                return null;
+            if (lootContainer.OwnerID != 0)
+            {
+                return BasePlayer.FindByID(lootContainer.OwnerID)
+                       ?? BasePlayer.FindSleeping(lootContainer.OwnerID);
             }
             return null;
         }
